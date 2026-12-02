@@ -1086,7 +1086,7 @@ let CLOUD_BUSY = false;
 function blankDB() {
   return {
     meta: { version: "1.0", createdAt: nowISO(), updatedAt: nowISO(), seeded: false },
-    settings: { org: "Fleet Operations", symbol: "Rs.", currency: "NPR", defaultFuelPrice: 168, labourRate: 850, sites: SITES.slice(), departments: DEPTS.slice(), machineTypes: baselineMachineTypes(), pmSoonPercent: 10,
+    settings: { org: "Fleet Operations", symbol: "Rs.", currency: "NPR", defaultFuelPrice: 168, labourRate: 850, sites: SITES.slice(), departments: DEPTS.slice(), operators: OPERATORS.slice(), machineTypes: baselineMachineTypes(), pmSoonPercent: 10,
       vendors: [], roles: null, uiScale: 1 },
     users: [], machines: [], fuel: [], parts: [], partSupplies: [], moves: [], services: [], pm: [], pmLog: [], meterLogs: [], sops: [], initiatives: [], audit: []
   };
@@ -1157,10 +1157,13 @@ function hydrateDB(parsed) {
   });
   if (!Array.isArray(d.settings.sites) || !d.settings.sites.length) d.settings.sites = SITES.slice();
   if (!Array.isArray(d.settings.departments) || !d.settings.departments.length) d.settings.departments = DEPTS.slice();
+  if (!Array.isArray(d.settings.operators) || !d.settings.operators.length) d.settings.operators = OPERATORS.slice();
   d.settings.sites = d.settings.sites.map(function (x) { return String(x || "").trim(); }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
   d.settings.departments = d.settings.departments.map(function (x) { return String(x || "").trim(); }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+  d.settings.operators = d.settings.operators.map(function (x) { return String(x || "").trim(); }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
   if (!d.settings.sites.length) d.settings.sites = SITES.slice();
   if (!d.settings.departments.length) d.settings.departments = DEPTS.slice();
+  if (!d.settings.operators.length) d.settings.operators = OPERATORS.slice();
   d.settings.machineTypes = normalizeMachineTypes(d.settings.machineTypes);
   d.machines.forEach(function (m) {
     if (!m.type) return;
@@ -3596,6 +3599,29 @@ function siteDeptPanel() {
     '<div class="panel-body"><div class="g-2">' + block("site", "Site locations", sites) + block("dept", "Departments", depts) + "</div>" +
     '<div class="info-box" style="margin-top:14px"><b>Editing a name updates existing records.</b> Renaming a site updates its machines, store bin locations and daily logs. Renaming a department updates its machines. A name still used by an asset cannot be removed; reassign those assets first.</div></div></div>';
 }
+function operatorsPanel() {
+  const list = DB.settings.operators || [];
+  function usage(name) {
+    const assets = DB.machines.filter(function (m) { return m.operator === name; }).length;
+    const fuel = DB.fuel.filter(function (f) { return f.operator === name; }).length;
+    const logs = DB.meterLogs.filter(function (l) { return l.operator === name; }).length;
+    const custodian = DB.machines.filter(function (m) { return m.custodian === name; }).length;
+    return { assets: assets, fuel: fuel, logs: logs, custodian: custodian };
+  }
+  return '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Operators <span class="sub">' + list.length + ' names · used on assets, fuel and daily logs</span></div><span style="flex:1"></span>' +
+    (can("settings") ? '<button class="btn btn-sm" data-act="add-op">' + ic("plus") + " Add operator</button>" : "") + "</div>" +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:36%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:25%"></colgroup>' +
+    '<thead><tr><th>Operator</th><th class="num">Assets</th><th class="num">Fuel</th><th class="num">Logs</th><th class="num">Actions</th></tr></thead><tbody>' +
+    (list.length ? list.map(function (name, i) {
+      const u = usage(name);
+      const sub = u.assets ? "Primary operator on " + u.assets + " asset" + (u.assets === 1 ? "" : "s") : (u.custodian ? "Custodian on " + u.custodian + " asset" + (u.custodian === 1 ? "" : "s") : "Not assigned to an asset");
+      return '<tr><td><div class="cell-main trunc">' + esc(name) + '</div><div class="cell-sub trunc">' + esc(sub) + "</div></td>" +
+        '<td class="num small">' + u.assets + '</td><td class="num small">' + u.fuel + '</td><td class="num small">' + u.logs + "</td>" +
+        '<td class="actcell">' + (can("settings") ? '<button class="btn btn-sm" data-act="edit-op" data-id="' + i + '">Edit</button> <button class="btn btn-sm" data-act="del-op" data-id="' + i + '">Remove</button>' : "—") + "</td></tr>";
+    }).join("") : '<tr><td colspan="5" class="tbl-empty">No operator names yet. Add the people who run and refuel the fleet.</td></tr>') +
+    "</tbody></table></div>" +
+    '<div class="panel-body"><div class="info-box"><b>Where this list is used.</b> These names are the suggestions on Add machine (primary operator and custodian), Log fuel and Add daily log; any name can still be typed in those forms. Renaming here updates machines, fuel entries and daily logs that carry the old name.</div></div></div>';
+}
 function adminServiceVendorsPanel() {
   const list = serviceVendors();
   return '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Service vendors <span class="sub">' + list.length + " profiles · " + list.filter(function (v) { return v.status === "Approved"; }).length + " approved</span></div><span style=\"flex:1\"></span>" +
@@ -3654,6 +3680,7 @@ function adminSettings() {
       '</div><div class="hint">Sets the workspace default and this browser. Every user can still choose their own size from the sidebar. Print output stays at 100%.</div></div>' +
     '<div style="display:flex;justify-content:flex-end;margin-top:14px">' + (can("settings") ? '<button class="btn btn-primary" data-act="save-settings">Save settings</button>' : '<span class="small muted">Your role cannot change these values.</span>') + "</div></div></div>" +
     siteDeptPanel() +
+    operatorsPanel() +
     machineTypePanel() +
     '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Parts suppliers <span class="sub">' + pv.length + ' profiles · ' + pv.filter(function (v) { return v.status === "Approved"; }).length + " approved</span></div><span style=\"flex:1\"></span>" +
       (can("masterWrite") ? '<button class="btn btn-sm" data-act="add-vendor">' + ic("plus") + " Add parts supplier</button>" : "") + "</div>" +
@@ -3853,8 +3880,28 @@ function fsel(id, label, options, value, full, hint) {
   return '<div class="field' + (full ? " full" : "") + '"><label for="' + id + '">' + esc(label) + "</label>" +
     '<select class="sel" id="' + id + '">' + opts + "</select>" + (hint ? '<div class="hint">' + esc(hint) + "</div>" : "") + "</div>";
 }
-function fta(id, label, value, rows, full) {
-  return '<div class="field' + (full ? " full" : "") + '"><label for="' + id + '">' + esc(label) + "</label>" +
+function ensureOperator(name) {
+  const clean = String(name || "").trim();
+  if (!clean) return;
+  if (!Array.isArray(DB.settings.operators) || !DB.settings.operators.length) DB.settings.operators = OPERATORS.slice();
+  if (!DB.settings.operators.some(function (x) { return String(x).toLowerCase() === clean.toLowerCase(); })) DB.settings.operators.push(clean);
+}
+function operatorList() {  const seed = (DB && DB.settings && Array.isArray(DB.settings.operators) && DB.settings.operators.length) ? DB.settings.operators.slice() : OPERATORS.slice();
+  DB.machines.forEach(function (m) { if (m.operator) seed.push(String(m.operator)); });
+  const out = [];
+  seed.forEach(function (x) {
+    const name = String(x || "").trim();
+    if (name && out.indexOf(name) < 0) out.push(name);
+  });
+  return out.sort(function (a, b) { return a.localeCompare(b); });
+}
+function fldList(id, label, value, list, hint, extra) {
+  return '<div class="field"><label for="' + id + '">' + esc(label) + "</label>" +
+    '<input class="inp" id="' + id + '" list="' + id + 'List" value="' + esc(value === undefined || value === null ? "" : value) + '"' + (extra || "") + ">" +
+    '<datalist id="' + id + 'List">' + list.map(function (o) { return '<option value="' + esc(o) + '"></option>'; }).join("") + "</datalist>" +
+    (hint ? '<div class="hint">' + esc(hint) + "</div>" : "") + "</div>";
+}
+function fta(id, label, value, rows, full) {  return '<div class="field' + (full ? " full" : "") + '"><label for="' + id + '">' + esc(label) + "</label>" +
     '<textarea class="ta" id="' + id + '" rows="' + (rows || 3) + '">' + esc(value || "") + "</textarea></div>";
 }
 function machineOptions() {
@@ -3897,7 +3944,7 @@ function meterLogModal(machineId) {
     fsel("mlMachine", "Machine", opts, chosen ? chosen.id : "", true) +
     fld("mlDate", "Log date", todayISO(), "date") +
     fsel("mlShift", "Shift", ["Day", "Night", "General"], "Day") +
-    fld("mlOperator", "Operator", chosen ? (chosen.operator || "") : "") +
+    fldList("mlOperator", "Operator", chosen ? (chosen.operator || "") : "", operatorList(), "") +
     fsel("mlSite", "Site", DB.settings.sites.slice(), chosen ? chosen.site : (DB.settings.sites[0] || "Main store")) +
     fld("mlOpen", "Opening meter (optional)", "", "number", "Start reading for the shift. Leave blank if only the closing reading is known", ' step="0.1"') +
     fld("mlReading", "Closing meter reading", "", "number", "Must be equal to or above the previous closing reading. This becomes the machine dashboard meter", ' step="0.1"') +
@@ -4051,10 +4098,10 @@ function machineModal(id) {
     fld("mMeter", "Current odometer / hour meter", m ? m.meter : 0, "number", "Mileage for vehicles, hours for plant. Required for fuel tracking") +
     fsel("mSite", "Site location", siteList, m ? m.site : siteList[0]) +
     fsel("mDept", "Department", deptList, m ? m.dept : deptList[0]) +
-    fsel("mOperator", "Primary operator", OPERATORS, m ? m.operator : OPERATORS[0]) +
+    fldList("mOperator", "Primary operator", m ? m.operator : (operatorList()[0] || ""), operatorList(), "Type any name or pick from the list. Manage the list in Administration › Organisation.") +
     fsel("mStatus", "Status", STATUSES, m ? m.status : "Active") +
     fsel("mCondition", "Asset condition", ASSET_CONDITIONS, m ? m.condition : "Good") +
-    fld("mCustodian", "Responsible person / custodian", m ? m.custodian : OPERATORS[0], "text", "The person accountable for this asset at its site") +
+    fldList("mCustodian", "Responsible person / custodian", m ? m.custodian : (operatorList()[0] || ""), operatorList(), "The person accountable for this asset at its site") +
     fld("mLocationDetail", "Location detail", m ? m.locationDetail : "Main yard", "text", "Yard, workshop bay, floor or plant area inside the site") +
     fld("mLastVerified", "Last physical verification", m ? m.lastVerified : todayISO(), "date", "Date the asset was last seen and tagged at its site") +
     fld("mTank", "Fuel tank (litres)", m ? m.tank : 400, "number") +
@@ -4089,6 +4136,8 @@ function machineModal(id) {
         purchaseDate: val("mPurchaseDate") || todayISO(), purchaseCost: Number(val("mPurchaseCost")) || 0,
         notes: val("mNotes"), updatedAt: nowISO()
       };
+      ensureOperator(payload.operator);
+      ensureOperator(payload.custodian);
       if (m) {
         const priorSite = m.site, priorLoc = m.locationDetail || "", priorDept = m.dept, priorCustodian = m.custodian || "";
         const moved = [];
@@ -4144,7 +4193,7 @@ function fuelModal(machineId) {
     fld("fPrice", "Price per litre", DB.settings.defaultFuelPrice, "number", "", ' step="0.1"') +
     fld("fMeter", "Odometer / hour meter at refuel", "", "number", "Used only for fuel consumption in reports. It does not change the machine dashboard meter.", ' step="0.1"') +
     fld("fStation", "Station", FUEL_STATIONS[0]) +
-    fld("fOperator", "Operator", OPERATORS[0]) +
+    fldList("fOperator", "Operator", (machineById(machineId || "") || {}).operator || (operatorList()[0] || ""), operatorList(), "Who issued the fuel. Type any name or pick from the list.") +
     fld("fInvoice", "Invoice / requisition", "") +
     fta("fNotes", "Notes", "", 2, true) +
     "</div>";
@@ -5135,6 +5184,53 @@ function removeMasterName(kind, idx) {
   if (!confirm("Remove " + name + " from the " + (isSite ? "site" : "department") + " list?")) return;
   list.splice(idx, 1);
   audit("DELETE", isSite ? "site" : "department", name, "Removed " + name + " from the master list");
+  saveDB();
+  toast(name + " removed", "ok");
+  render();
+}
+
+function operatorModal(idx) {
+  if (!can("settings")) { toast("Your role cannot change the operator list.", "err"); return; }
+  const list = DB.settings.operators;
+  const old = idx >= 0 ? list[idx] : "";
+  const body = '<div class="form-grid">' + fld("opName", "Operator name", old, "text", "Used on assets, fuel entries and daily logs") + "</div>" +
+    '<div class="info-box"><b>Renaming updates existing records.</b> The primary operator and custodian on machines, the operator on fuel entries and on daily logs move to the new name in one step.</div>';
+  openModal({
+    title: (idx >= 0 ? "Edit " : "Add ") + "operator", body: body, saveLabel: idx >= 0 ? "Save name" : "Add to list",
+    onSave: function () {
+      const name = val("opName").trim();
+      if (!name) return "Enter an operator name.";
+      if (list.some(function (x, i) { return i !== idx && x.toLowerCase() === name.toLowerCase(); })) return "That name already exists in this list.";
+      if (idx >= 0 && name !== old) {
+        DB.machines.forEach(function (m) {
+          if (m.operator === old) m.operator = name;
+          if (m.custodian === old) m.custodian = name;
+        });
+        DB.fuel.forEach(function (f) { if (f.operator === old) f.operator = name; });
+        DB.meterLogs.forEach(function (l) { if (l.operator === old) l.operator = name; });
+        DB.services.forEach(function (s) { if (s.operator === old) s.operator = name; });
+        list[idx] = name;
+      } else if (idx < 0) {
+        list.push(name);
+      }
+      audit(idx >= 0 ? "UPDATE" : "CREATE", "operator", name, (idx >= 0 ? "Renamed " + old + " to " : "Added ") + name);
+      UI.view = "admin"; UI.adminTab = "settings";
+      toast((idx >= 0 ? "Operator updated" : "Operator added") + ": " + name, "ok");
+    }
+  });
+}
+function removeOperator(idx) {
+  if (!can("settings")) { toast("Your role cannot change the operator list.", "err"); return; }
+  const list = DB.settings.operators;
+  const name = list[idx];
+  if (!name) return;
+  const used = DB.machines.filter(function (m) { return m.operator === name || m.custodian === name; }).length;
+  if (used) { toast("Cannot remove " + name + ": still the operator or custodian on " + used + " asset" + (used === 1 ? "" : "s") + ". Reassign those assets first.", "err"); return; }
+  const fuel = DB.fuel.filter(function (f) { return f.operator === name; }).length;
+  const logs = DB.meterLogs.filter(function (l) { return l.operator === name; }).length;
+  if (!confirm("Remove " + name + " from the operator list?" + (fuel || logs ? " " + fuel + " fuel entries and " + logs + " daily logs keep the name as history." : ""))) return;
+  list.splice(idx, 1);
+  audit("DELETE", "operator", name, "Removed " + name + " from the operator list");
   saveDB();
   toast(name + " removed", "ok");
   render();
@@ -6755,6 +6851,9 @@ function handleAction(act, el, id) {
     case "add-dept": masterNameModal("dept", -1); return;
     case "edit-dept": masterNameModal("dept", Number(id)); return;
     case "del-dept": removeMasterName("dept", Number(id)); return;
+    case "add-op": operatorModal(-1); return;
+    case "edit-op": operatorModal(Number(id)); return;
+    case "del-op": removeOperator(Number(id)); return;
     case "add-machine-type": machineTypeModal(-1); return;
     case "edit-machine-type": machineTypeModal(Number(id)); return;
     case "del-machine-type": removeMachineType(Number(id)); return;
