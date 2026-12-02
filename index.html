@@ -2501,6 +2501,7 @@ function setupScreen() {
     "</div></div></div>";
 }
 function loginScreen() {
+  const joined = cloudReady();
   return '<div class="auth-wrap">' +
     '<div class="auth-left"><div class="auth-kicker">' + esc(DB.settings.org) + '</div>' +
       '<h1 class="auth-h1">Fleet control,<br>by the numbers.</h1>' +
@@ -2516,8 +2517,10 @@ function loginScreen() {
       '<div class="field"><label for="liUser">Username</label><input class="inp" id="liUser" autocomplete="username"></div>' +
       '<div class="field"><label for="liPass">Password</label><input class="inp" id="liPass" type="password" autocomplete="current-password"></div>' +
       '<button class="btn btn-primary" data-act="do-login">Sign in</button>' +
-      '<button class="btn" style="margin-top:8px" data-act="join-cloud-modal">Join the shared workspace</button>' +
-      '<div class="auth-foot">Use the account your administrator created. If you are the administrator and this is a new device, connect the shared workspace first.</div>' +
+      (joined ? "" : '<button class="btn" style="margin-top:8px" data-act="join-cloud-modal">Join the shared workspace</button>') +
+      '<div class="auth-foot">' + (joined
+        ? "Shared workspace connected. Sign in with the account your administrator created for you."
+        : "Use the account your administrator created. If you are the administrator and this is a new device, connect the shared workspace first.") + '</div>' +
     "</div></div></div>";
 }
 </script>
