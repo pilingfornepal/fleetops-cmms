@@ -1,0 +1,14 @@
+name: supabase-keepalive
+on:
+  schedule:
+    - cron: "13 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the FleetOps CMMS project
+        run: |
+          curl -sS -o /dev/null -w "http=%{http_code}\n" -H "apikey: sb_publishable_u_UhJ8tZsdeZzTLaZtQmOg_14BWaUz3" "https://ucqkjyvyorrizyclaxtl.supabase.co/rest/v1/fleetops_state?select=workspace&limit=1"
