@@ -265,7 +265,7 @@ body{zoom:var(--ui-scale,1)}
 .form-ok{background:var(--ok-bg);border:1px solid #C2D9C9;color:var(--ok);padding:8px 10px;border-radius:var(--r);font-size:12.5px}
 .info-box{background:#F7F9FA;border:1px solid var(--line);border-left:2px solid var(--amber);padding:10px 12px;font-size:12.5px;color:#3A464E;line-height:1.55}
 .info-box b{color:var(--ink)}
-.modal-back{position:fixed;inset:0;z-index:70;background:rgba(18,23,27,.46);backdrop-filter:blur(2px);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto}
+.modal-back{position:fixed;inset:0;z-index:95;background:rgba(18,23,27,.46);backdrop-filter:blur(2px);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto}
 .modal{width:100%;max-width:540px;background:#fff;border-radius:var(--r);box-shadow:var(--sh);animation:pop .16s ease-out;max-height:calc((100vh / var(--ui-scale,1)) - 90px);display:flex;flex-direction:column}
 .modal-body{flex:1 1 auto;min-height:0}
 .modal.wide{max-width:800px}
@@ -277,7 +277,7 @@ body{zoom:var(--ui-scale,1)}
 .modal-close{display:none}
 
 /* ============================ TOAST ============================ */
-.toast-wrap{position:fixed;right:18px;bottom:18px;z-index:90;display:flex;flex-direction:column;gap:8px;max-width:340px}
+.toast-wrap{position:fixed;right:18px;bottom:18px;z-index:120;display:flex;flex-direction:column;gap:8px;max-width:340px}
 .toast{background:var(--ink);color:#EDF1F2;padding:10px 14px;border-radius:var(--r);font-size:12.5px;box-shadow:var(--sh);
   border-left:2px solid var(--amber);animation:slide .18s ease-out}
 .toast.ok{border-left-color:#5FAE7A}
@@ -546,6 +546,13 @@ function num(v, d) {
   const n = Number(v);
   return n.toLocaleString("en-US", { minimumFractionDigits: d === undefined ? 0 : d, maximumFractionDigits: d === undefined ? 0 : d });
 }
+function meterFmt(v) { return num(v, 1); }
+function round1(v) {
+  const n = Number(v);
+  if (v === null || v === undefined || v === "" || !isFinite(n)) return 0;
+  return Math.round(n * 10) / 10;
+}
+function isAdmin() { const r = roleOf(); return !!r && r.id === "admin"; }
 function money(v, d) {
   if (v === null || v === undefined || v === "" || isNaN(Number(v))) return "—";
   return (DB.settings.symbol || "Rs.") + " " + num(v, d === undefined ? 0 : d);
@@ -1103,14 +1110,14 @@ function hydrateDB(parsed) {
     if (typeof m.locationDetail !== "string") m.locationDetail = m.site || "";
     if (typeof m.lastVerified !== "string") m.lastVerified = "";
     if (!m.specs || typeof m.specs !== "object" || Array.isArray(m.specs)) m.specs = {};
-    m.meter = Number(m.meter) || 0;
+    m.meter = round1(m.meter);
     if (m.meterType !== "KM" && m.meterType !== "Hours") m.meterType = pmUnitKind(m.meterType) === "KM" ? "KM" : "Hours";
   });
   d.pm.forEach(function (p) {
     p.intervalType = pmUnitKind(p.intervalType);
     p.interval = Number(p.interval) || 0;
-    p.lastMeter = Number(p.lastMeter) || 0;
-    p.nextMeter = p.intervalType === "Days" ? (p.nextMeter || "") : (Number(p.nextMeter) || 0);
+    p.lastMeter = round1(p.lastMeter);
+    p.nextMeter = p.intervalType === "Days" ? (p.nextMeter || "") : round1(p.nextMeter);
     p.active = p.active !== false;
     if (p.intervalType === "Days" && !p.nextDate) p.nextDate = addDays(p.lastDate || todayISO(), p.interval);
   });
@@ -1119,8 +1126,8 @@ function hydrateDB(parsed) {
     l.date = String(l.date || "");
     l.intervalType = pmUnitKind(l.intervalType);
     l.interval = Number(l.interval) || 0;
-    l.meter = Number(l.meter) || 0;
-    l.nextMeter = l.intervalType === "Days" ? String(l.nextMeter || "") : (Number(l.nextMeter) || 0);
+    l.meter = round1(l.meter);
+    l.nextMeter = l.intervalType === "Days" ? String(l.nextMeter || "") : round1(l.nextMeter);
     l.cost = Number(l.cost) || 0;
     ["task", "technician", "parts", "notes", "ref", "site", "nextDate", "createdAt"].forEach(function (k) { if (typeof l[k] !== "string") l[k] = ""; });
     return l;
@@ -1132,6 +1139,12 @@ function hydrateDB(parsed) {
     if (typeof s.vendorId !== "string") s.vendorId = "";
     if (typeof s.vendorName !== "string") s.vendorName = "";
   });
+  d.meterLogs.forEach(function (l) {
+    if (l.openReading !== null && l.openReading !== undefined && l.openReading !== "") l.openReading = round1(l.openReading);
+    l.reading = round1(l.reading);
+  });
+  d.fuel.forEach(function (f) { f.meter = round1(f.meter); });
+  d.services.forEach(function (s) { if (s.meter !== undefined && s.meter !== null && s.meter !== "") s.meter = round1(s.meter); });
   d.initiatives.forEach(function (x) {
     if (!x.area || INITIATIVE_AREAS.indexOf(x.area) < 0) x.area = "Other";
     if (!x.status || INITIATIVE_STATES.indexOf(x.status) < 0) x.status = "Planned";
@@ -2099,7 +2112,7 @@ function pmLogRows(machineId) {
 function pmLogNextText(l) {
   const u = pmUnitKind(l.intervalType);
   if (u === "Days") return l.nextDate || "—";
-  return num(l.nextMeter) + " " + pmUnitLabel(u);
+  return meterFmt(l.nextMeter) + " " + pmUnitLabel(u);
 }
 function meterAt(m, date) {
   const rows = meterLogRows(m.id).filter(function (l) { return l.date <= date; });
@@ -2688,7 +2701,7 @@ function viewMachines() {
           '<td class="small trunc">' + esc(m.category) + "</td>" +
           '<td class="small trunc"><div>' + esc(m.site) + '</div><div class="cell-sub trunc">' + esc(m.locationDetail || "—") + "</div></td>" +
           '<td><span class="pill ' + STATUS_CLASS[m.status] + '" title="' + esc(m.status) + '">' + esc(m.status === "Under Maintenance" ? "Maintenance" : m.status) + '</span><div class="cell-sub">' + esc(m.condition || "—") + "</div></td>" +
-          '<td class="num"><button class="meter-btn" data-act="meter-log" data-id="' + m.id + '" title="Log a daily reading"><span class="mono">' + num(m.meter) + '</span><span class="tiny muted"> ' + meterUnit(m) + '</span>' +
+          '<td class="num"><button class="meter-btn" data-act="meter-log" data-id="' + m.id + '" title="Log a daily reading"><span class="mono">' + meterFmt(m.meter) + '</span><span class="tiny muted"> ' + meterUnit(m) + '</span>' +
             '<span class="cell-sub">' + (latestMeterLog(m) ? "as of " + esc(shortDate(latestMeterLog(m).date)) : "no daily log") + '</span></button></td><td class="num small">' + num(m.expCons, 1) + "</td>" +
           '<td><span class="tag ' + (st.state === "overdue" ? "bad" : (st.state === "soon" ? "warn" : (st.state === "none" ? "" : "ok"))) + '">' + esc(st.label) + "</span></td>" +
           '<td class="num">' + openWoCount(m.id) + "</td>" +
@@ -2715,7 +2728,7 @@ function pmDueAlert(m) {
   if (!due.length) return "";
   const shown = due.slice(0, 3).map(function (x) {
     const u = pmUnitKind(x.p.intervalType);
-    const dueAt = u === "Days" ? x.p.nextDate : num(x.p.nextMeter) + " " + pmUnitLabel(u);
+    const dueAt = u === "Days" ? x.p.nextDate : meterFmt(x.p.nextMeter) + " " + pmUnitLabel(u);
     return "<b>" + esc(x.p.task) + "</b> " + esc(x.st.label) + " (next " + esc(dueAt) + ")";
   }).join(" · ");
   return '<div class="info-box" style="margin-bottom:10px">' +
@@ -2744,7 +2757,7 @@ function viewMachineDetail() {
       '<div class="passport-meta">' + esc(m.make) + " " + esc(m.model) + " · " + esc(m.year) + " · serial " + esc(m.serial) + " · " + esc(m.site) + " · " + esc(m.dept) + "</div>" +
       '<div class="passport-meta" style="margin-top:3px">' + esc(m.locationDetail || "—") + " · condition <b>" + esc(m.condition || "—") + "</b> · custodian <b>" + esc(m.custodian || "—") +
         "</b> · verified " + (m.lastVerified ? esc(m.lastVerified) : "never") + "</div></div>" +
-      '<div class="passport-meter"><div class="m-label">' + (m.meterType === "KM" ? "Odometer" : "Hour meter") + '</div><div class="m-value">' + num(m.meter) + '</div>' +
+      '<div class="passport-meter"><div class="m-label">' + (m.meterType === "KM" ? "Odometer" : "Hour meter") + '</div><div class="m-value">' + meterFmt(m.meter) + '</div>' +
         '<div class="m-unit">' + (m.meterType === "KM" ? "kilometres" : "operating hours") + " · standard " + num(m.expCons, 1) + " " + fuelRateText(m) + "</div>" +
         '<div class="m-unit">' + (latestMeterLog(m) ? "reading " + esc((m.meterAt && m.meterAt > latestMeterLog(m).date) ? m.meterAt : latestMeterLog(m).date) : "no daily log yet") + "</div></div></div>" +
     '<div class="pstat-strip" style="margin-top:-14px">' +
@@ -2780,18 +2793,18 @@ function machineTabHTML(m, tab, f365, c365, st) {
     if (d > 0 && logs[i].liters) pts.push({ label: logs[i].date, value: logs[i].liters / d });
   }
   const events = [];
-  DB.fuel.filter(function (f) { return f.machineId === m.id; }).forEach(function (f) { events.push({ d: f.date, k: "fuel", site: f.site || "", t: "Refuelled <b>" + num(f.liters, 1) + " L</b> at " + num(f.meter) + " " + (m.meterType === "KM" ? "km" : "h") }); });
+  DB.fuel.filter(function (f) { return f.machineId === m.id; }).forEach(function (f) { events.push({ d: f.date, k: "fuel", site: f.site || "", t: "Refuelled <b>" + num(f.liters, 1) + " L</b> at " + meterFmt(f.meter) + " " + (m.meterType === "KM" ? "km" : "h") }); });
   DB.services.filter(function (s) { return s.machineId === m.id; }).forEach(function (s) { events.push({ d: s.date, k: "svc", site: s.site || "", t: "<b>" + esc(s.wo) + "</b> " + esc(s.type) + " · " + esc(s.description) }); });
   const loggedPmIds = {};
   pmLogRows(m.id).forEach(function (l) {
     loggedPmIds[l.pmId] = 1;
     const unit = pmUnitKind(l.intervalType);
-    const at = unit === "Days" ? "on " + l.date : "at " + num(l.meter) + " " + pmUnitLabel(unit);
+    const at = unit === "Days" ? "on " + l.date : "at " + meterFmt(l.meter) + " " + pmUnitLabel(unit);
     events.push({ d: l.date, k: "pm", site: l.site || m.site,
       t: "<b>PM done</b> " + esc(l.task) + (l.technician ? " · " + esc(l.technician) : "") + " · " + at + " · next " + esc(pmLogNextText(l)) + (l.parts ? " · parts: " + esc(l.parts) : "") });
   });
   DB.pm.filter(function (p) { return p.machineId === m.id && p.lastDate && !loggedPmIds[p.id]; }).forEach(function (p) { events.push({ d: p.lastDate, k: "pm", site: "", t: "PM done: " + esc(p.task) + (p.tech ? " · " + esc(p.tech) : "") }); });
-  meterLogRows(m.id).forEach(function (l) { events.push({ d: l.date, k: "pm", site: l.site || "", t: "Meter reading <b>" + num(l.reading) + " " + meterUnit(m) + "</b>" + (l.operator ? " · " + esc(l.operator) : "") }); });
+  meterLogRows(m.id).forEach(function (l) { events.push({ d: l.date, k: "pm", site: l.site || "", t: "Meter reading <b>" + meterFmt(l.reading) + " " + meterUnit(m) + "</b>" + (l.operator ? " · " + esc(l.operator) : "") }); });
   DB.audit.filter(function (a) { return a.entity === "machine" && a.entityId === m.id; }).forEach(function (a) { events.push({ d: String(a.ts || "").slice(0, 10), k: "loc", site: m.site, t: "<b>" + esc(a.action) + "</b> " + esc(a.detail) }); });
   events.sort(function (a, b) { return a.d < b.d ? 1 : -1; });
 
@@ -2831,7 +2844,7 @@ function mtFuel(m) {
       const prev = rows[i + 1];
       const d = prev ? x.meter - prev.meter : null;
       return "<tr><td>" + esc(x.date) + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.unitPrice, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
-        '<td class="num">' + num(x.meter) + '</td><td class="num">' + (d === null ? "—" : num(d)) + '</td><td class="num">' + (d && d > 0 ? num(x.liters / d, 2) : "—") + "</td>" +
+        '<td class="num">' + meterFmt(x.meter) + '</td><td class="num">' + (d === null ? "—" : num(d)) + '</td><td class="num">' + (d && d > 0 ? num(x.liters / d, 2) : "—") + "</td>" +
         '<td class="small trunc">' + esc(x.station) + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
     }).join("") : '<tr><td colspan="9" class="tbl-empty">No fuel recorded against this machine.</td></tr>') +
     "</tbody><tfoot><tr><td>Total 12 mo</td><td class=\"num\">" + num(f.liters) + '</td><td class="num">' + (f.avgPrice ? num(f.avgPrice, 1) : "—") + '</td><td class="num">' + num(f.cost) + '</td><td colspan="2" class="num">' + (f.cons ? num(f.cons, 2) + " " + fuelRateText(m) : "—") + '</td><td colspan="3" class="num">' + (f.cons ? (f.variance > 0 ? "+" : "") + num(f.variance, 1) + "% vs standard" : "") + "</td></tr></tfoot></table></div>" +
@@ -2851,8 +2864,8 @@ function mtLogs(m) {
   const idle = sum(rows, function (l) { return Number(l.idle) || 0; });
   const down = sum(rows, function (l) { return Number(l.down) || 0; });
   return '<div class="kpi-strip eight">' +
-      '<div class="kpi"><div class="kpi-label">Latest reading</div><div class="kpi-value">' + num(m.meter) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (latest ? "as of " + esc(latest.date) : "no daily log yet") + "</div></div>" +
-      '<div class="kpi"><div class="kpi-label">Since last service</div><div class="kpi-value">' + (since === null ? "—" : num(since)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (last ? esc(last.wo) + " · " + esc(last.date) : "no closed work order") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Latest reading</div><div class="kpi-value">' + meterFmt(m.meter) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (latest ? "as of " + esc(latest.date) : "no daily log yet") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Since last service</div><div class="kpi-value">' + (since === null ? "—" : meterFmt(since)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (last ? esc(last.wo) + " · " + esc(last.date) : "no closed work order") + "</div></div>" +
       '<div class="kpi"><div class="kpi-label">Last 30 days</div><div class="kpi-value">' + (u30.dist === null ? "—" : num(u30.dist)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">from daily readings</div></div>' +
       '<div class="kpi"><div class="kpi-label">Average per day</div><div class="kpi-value">' + (u30.perDay === null ? "—" : num(u30.perDay, 1)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">last 30 days</div></div>' +
       '<div class="kpi"><div class="kpi-label">Daily entries</div><div class="kpi-value">' + num(rows.length) + '</div><div class="kpi-note">newest first</div></div>' +
@@ -2871,8 +2884,8 @@ function mtLogs(m) {
       let used = logUsed(l);
       if (used === null && prev) used = Math.max(0, l.reading - prev.reading);
       return "<tr><td>" + esc(l.date) + '</td><td class="small">' + esc(l.shift || "—") + '</td><td class="small trunc">' + esc(l.operator || "—") +
-        '</td><td class="num">' + (l.openReading === null || l.openReading === undefined ? "—" : num(l.openReading)) + '</td><td class="num">' + num(l.reading) + " " + meterUnit(m) +
-        '</td><td class="num">' + (used === null ? "—" : num(used)) + '</td><td class="num">' + num(l.idle || 0, 1) +
+        '</td><td class="num">' + (l.openReading === null || l.openReading === undefined ? "—" : meterFmt(l.openReading)) + '</td><td class="num">' + meterFmt(l.reading) + " " + meterUnit(m) +
+        '</td><td class="num">' + (used === null ? "—" : meterFmt(used)) + '</td><td class="num">' + num(l.idle || 0, 1) +
         '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="num">' + (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '">Delete</button>' : '<span class="muted">—</span>') + "</td></tr>";
     }).join("") : '<tr><td colspan="10" class="tbl-empty">No daily entries for this machine. Log the shift to start the history.</td></tr>') +
@@ -2911,7 +2924,7 @@ function mtService(m) {
     (pm.length ? pm.map(function (l) {
       const u = pmUnitKind(l.intervalType);
       return "<tr><td>" + esc(l.date) + '</td><td class="small trunc">' + esc(l.task) + '</td><td class="small mono">' + num(l.interval) + " " + pmUnitLabel(u, true) +
-        '</td><td class="num">' + num(l.meter) + " " + meterUnit(m) + '</td><td class="num small">' + esc(pmLogNextText(l)) +
+        '</td><td class="num">' + meterFmt(l.meter) + " " + meterUnit(m) + '</td><td class="num small">' + esc(pmLogNextText(l)) +
         '</td><td class="small trunc">' + esc(l.technician || "—") + '</td><td class="small"><div>' + esc(l.parts || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="small mono trunc">' + esc(l.ref || "—") + '</td><td class="num">' + num(l.cost) + "</td></tr>";
     }).join("") : '<tr><td colspan="9" class="tbl-empty">No PM completions recorded yet. Mark a task done to create the servicing record.</td></tr>') +
@@ -2941,8 +2954,8 @@ function mtPm(m) {
     (rows.length ? rows.map(function (p) {
       const s = pmState(p);
       return "<tr><td>" + esc(p.task) + "</td><td>" + p.interval + " " + (p.intervalType === "KM" ? "km" : (p.intervalType === "Days" ? "days" : "h")) + "</td>" +
-        '<td class="num">' + (p.intervalType === "Days" ? esc(p.lastDate) : num(p.lastMeter)) + '</td>' +
-        '<td class="num">' + (p.intervalType === "Days" ? esc(p.nextDate) : num(p.nextMeter)) + "</td>" +
+        '<td class="num">' + (p.intervalType === "Days" ? esc(p.lastDate) : meterFmt(p.lastMeter)) + '</td>' +
+        '<td class="num">' + (p.intervalType === "Days" ? esc(p.nextDate) : meterFmt(p.nextMeter)) + "</td>" +
         '<td><span class="tag ' + (s.state === "overdue" ? "bad" : (s.state === "soon" ? "warn" : "ok")) + '">' + esc(s.label) + "</span></td>" +
         '<td class="small trunc">' + esc(p.tech) + '</td><td class="num"><button class="btn btn-sm" data-act="pm-done" data-id="' + p.id + '">Done</button></td></tr>';
     }).join("") : '<tr><td colspan="7" class="tbl-empty">No PM plan for this machine. Add a task or apply the templates from Administration.</td></tr>') + "</tbody></table></div>" +
@@ -3013,7 +3026,7 @@ function viewFuel() {
           const m = machineById(x.machineId) || {};
           return '<tr class="row-link" data-machine="' + x.machineId + '"><td class="small">' + esc(x.date) + '</td><td class="cell-code">' + esc(m.code || "—") + "</td>" +
             '<td class="small trunc">' + esc(m.type || "") + " " + esc(m.model || "") + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
-            '<td class="num">' + num(x.meter) + '</td><td class="small trunc">' + esc(x.station) + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
+            '<td class="num">' + meterFmt(x.meter) + '</td><td class="small trunc">' + esc(x.station) + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
         }).join("") : '<tr><td colspan="8" class="tbl-empty">No fuel entries in this period.</td></tr>') +
         "</tbody></table></div>" + (rows.length > 60 ? '<div class="panel-foot">Showing the newest 60 of ' + num(rows.length) + " entries. Export CSV for the full ledger.</div>" : "") + "</div>" +
     "</div><div class=\"dash-col\">" +
@@ -3251,7 +3264,7 @@ function pmHistoryPanel() {
       const mu = m.meterType === "KM" ? "km" : "h";
       return '<tr><td>' + esc(l.date) + '</td><td><a data-machine="' + esc(l.machineId) + '" class="cell-code" style="cursor:pointer">' + esc(m.code || "—") + "</a></td>" +
         '<td class="small trunc">' + esc(l.task) + '</td><td class="small mono">' + num(l.interval) + " " + pmUnitLabel(u, true) +
-        '</td><td class="num">' + num(l.meter) + " " + mu + '</td><td class="num small">' + esc(pmLogNextText(l)) +
+        '</td><td class="num">' + meterFmt(l.meter) + " " + mu + '</td><td class="num small">' + esc(pmLogNextText(l)) +
         '</td><td class="small trunc">' + esc(l.technician || "—") + '</td><td class="small"><div class="trunc">' + esc(l.parts || "—") + '</div><div class="cell-sub trunc">' + esc(l.notes || "") +
         '</div></td><td class="num">' + num(l.cost) + "</td></tr>";
     }).join("") : '<tr><td colspan="9" class="tbl-empty">No PM completions recorded yet.</td></tr>') +
@@ -3298,7 +3311,7 @@ function viewPm() {
           '<td class="small trunc">' + esc(r.m.type || "") + "</td>" +
           '<td class="small trunc">' + esc(r.p.task) + "</td>" +
           '<td class="small mono">' + r.p.interval + " " + (r.p.intervalType === "KM" ? "km" : (r.p.intervalType === "Days" ? "d" : "h")) + "</td>" +
-          '<td class="num small">' + (r.p.intervalType === "Days" ? esc(r.p.nextDate) : num(r.p.nextMeter)) + "</td>" +
+          '<td class="num small">' + (r.p.intervalType === "Days" ? esc(r.p.nextDate) : meterFmt(r.p.nextMeter)) + "</td>" +
           '<td><span class="tag ' + (r.st.state === "overdue" ? "bad" : (r.st.state === "soon" ? "warn" : "ok")) + '">' + esc(r.st.label) + "</span></td>" +
           '<td class="small trunc">' + esc(r.p.tech) + "</td>" +
           '<td class="actcell"><button class="btn btn-sm" data-act="pm-done" data-id="' + r.p.id + '">Done</button></td></tr>';
@@ -3426,12 +3439,14 @@ function viewReports() {
     ["asset-register-report", "box", "Fixed asset register", "Every asset by site and location detail, with condition, responsible person, last verification and purchase value."],
     ["cost-report", "chart", "Repair & maintenance cost", "Cost by site and by vendor, external spend share, downtime, approval position and the quality of the vendor panel."]
   ];
+  const adminOnlyCards = ["maintenance-report", "service-report", "cost-report"];
+  const shownCards = cards.filter(function (c) { return isAdmin() || adminOnlyCards.indexOf(c[0]) < 0; });
 
-  return pageHead("Reports", "Eight printable packages, plus the daily machine log. Every report opens in A4 layout with a signature block, and downloads its source data as CSV.",
+  return pageHead("Reports", (isAdmin() ? "Eight" : "Five") + " printable packages, plus the daily machine log. Every report opens in A4 layout with a signature block, and downloads its source data as CSV." + (isAdmin() ? " Maintenance detail, servicing detail and repair cost are restricted to the administrator and can be edited from the report." : " Maintenance, servicing and cost packages are reserved for the administrator."),
       '<button class="btn" data-act="daily-log-report">' + ic("book") + ' Daily log report</button>' +
       '<button class="btn" data-act="fleet-report">' + ic("print") + ' Fleet report</button>' +
       '<button class="btn btn-primary" data-act="export-all-json">' + ic("download") + " Backup all data</button>") +
-    '<div class="g-4 rp-cards" style="margin-bottom:16px">' + cards.map(function (c) {
+    '<div class="g-4 rp-cards" style="margin-bottom:16px">' + shownCards.map(function (c) {
       return '<div class="panel rp-card" data-act="' + c[0] + '"><div class="panel-body"><div class="rp-ico">' + ic(c[1]) + "</div>" +
         "<h3>" + c[2] + '</h3><div class="small muted" style="margin-top:8px;line-height:1.55">' + c[3] + "</div>" +
         '<div class="rp-go">Open report ' + ic("arrow") + "</div></div></div>";
@@ -3452,7 +3467,7 @@ function viewReports() {
         '<tbody id="reportRows">' + (list.length ? list.map(function (m) {
           const c = costStats(m, 365);
           return '<tr><td class="cell-code">' + esc(m.code) + '</td><td class="small trunc">' + esc(m.type) + " " + esc(m.model) + '</td><td class="small trunc">' + esc(m.site) + "</td>" +
-            '<td><span class="pill ' + STATUS_CLASS[m.status] + '">' + esc(m.status) + '</span></td><td class="num">' + num(m.meter) + '</td><td class="num">' + num(c.total) + "</td>" +
+            '<td><span class="pill ' + STATUS_CLASS[m.status] + '">' + esc(m.status) + '</span></td><td class="num">' + meterFmt(m.meter) + '</td><td class="num">' + num(c.total) + "</td>" +
             '<td class="num"><button class="btn btn-sm" data-act="machine-report" data-id="' + m.id + '">' + ic("download") + " Open</button></td></tr>";
         }).join("") : '<tr><td colspan="7" class="tbl-empty">No machine matches.</td></tr>') + "</tbody></table></div></div>" +
     "</div><div class=\"dash-col\">" +
@@ -3979,22 +3994,22 @@ function meterLogModal(machineId) {
       const rows = meterLogRows(m.id);
       const latest = rows.length ? rows[rows.length - 1] : null;
       if (latest && date < latest.date) return "The date is before the latest log (" + latest.date + "). Record entries in date order.";
-      if (latest && opening !== null && opening < latest.reading) return "The opening meter is below the latest closing reading of " + num(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
-      if (latest && reading < latest.reading) return "The closing reading is below the latest reading of " + num(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
+      if (latest && opening !== null && opening < latest.reading) return "The opening meter is below the latest closing reading of " + meterFmt(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
+      if (latest && reading < latest.reading) return "The closing reading is below the latest reading of " + meterFmt(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
       if (latest && reading === latest.reading && date === latest.date) return "That closing reading is already recorded for " + date + ".";
       DB.meterLogs.push({
-        id: uid("ml"), machineId: m.id, date: date, reading: Math.round(reading * 100) / 100,
-        openReading: opening === null ? null : Math.round(opening * 100) / 100,
+        id: uid("ml"), machineId: m.id, date: date, reading: round1(reading),
+        openReading: opening === null ? null : round1(opening),
         shift: val("mlShift") || "Day",
         fuel: 0, idle: Math.round(idle * 10) / 10, down: Math.round(down * 10) / 10,
         work: val("mlWork"),
         operator: val("mlOperator") || "—", site: val("mlSite") || m.site, notes: val("mlNotes"), createdAt: nowISO()
       });
       trimMeterLogs();
-      m.meter = Math.round(reading * 100) / 100;
+      m.meter = round1(reading);
       m.meterAt = date;
       m.updatedAt = nowISO();
-      audit("CREATE", "meterLog", m.id, "Daily log " + num(reading) + " " + meterUnit(m) + " on " + date);
+      audit("CREATE", "meterLog", m.id, "Daily log " + meterFmt(reading) + " " + meterUnit(m) + " on " + date);
       toast("Daily log saved for " + m.code, "ok");
     }
   });
@@ -4014,7 +4029,7 @@ function meterLogModal(machineId) {
 function meterInfoText(m) {
   const latest = latestMeterLog(m);
   return "<b>" + esc(m.code) + " · " + esc(m.type) + "</b> Latest closing reading " +
-    (latest ? "<b>" + num(latest.reading) + " " + meterUnit(m) + "</b> on " + esc(latest.date) : "<b>—</b> (no daily log yet)") +
+    (latest ? "<b>" + meterFmt(latest.reading) + " " + meterUnit(m) + "</b> on " + esc(latest.date) : "<b>—</b> (no daily log yet)") +
     ". The latest closing reading drives the machine dashboard and every PM due point. Opening and closing readings give the shift use; idle and downtime feed the daily log report.";
 }
 function syncMachineMeterFromLogs(m) {
@@ -4056,7 +4071,7 @@ function openMeterLogs() {
       const used = logUsed(l);
       return "<tr><td>" + esc(shortDate(l.date)) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(l.site || m.site || "—") + '</div></td><td class="small">' + esc(l.shift || "—") +
         '</td><td class="small trunc">' + esc(l.operator || "—") +
-        '</td><td class="num">' + num(l.reading) + " " + (m.meterType === "KM" ? "km" : "h") + '</td><td class="num">' + (used === null ? "—" : num(used)) +
+        '</td><td class="num">' + meterFmt(l.reading) + " " + (m.meterType === "KM" ? "km" : "h") + '</td><td class="num">' + (used === null ? "—" : meterFmt(used)) +
         '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="num">' + (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '">Delete</button>' : '<span class="muted">—</span>') + "</td></tr>";
     }).join("") : '<tr><td colspan="9" class="tbl-empty">No daily entries yet.</td></tr>') +
@@ -4121,7 +4136,7 @@ function machineModal(id) {
       const meterNum = Number(val("mMeter")) || 0;
       if (m && (val("mMeterType") || info2.meter) === m.meterType) {
         const latest = latestMeterLog(m);
-        if (latest && meterNum < Number(latest.reading)) return "Meter cannot be below the latest daily reading of " + num(latest.reading) + " " + meterUnit(m) + " on " + latest.date + ".";
+        if (latest && meterNum < Number(latest.reading)) return "Meter cannot be below the latest daily reading of " + meterFmt(latest.reading) + " " + meterUnit(m) + " on " + latest.date + ".";
       }
       const payload = {
         code: code, name: type + " " + val("mModel"), type: type, category: info2.cat,
@@ -4210,7 +4225,7 @@ function fuelModal(machineId) {
       const date = val("fDate") || todayISO();
       if (date < daysAgo(3650)) return "Date looks wrong.";
       const prior = fuelLogs(m.id).filter(function (f) { return f.date <= date; }).slice(-1)[0];
-      if (prior && meter < prior.meter) return "Meter reading is below the previous fuel record of " + num(prior.meter) + ". Check the entry.";
+      if (prior && meter < prior.meter) return "Meter reading is below the previous fuel record of " + meterFmt(prior.meter) + ". Check the entry.";
       DB.fuel.push({
         id: uid("f"), machineId: mid, date: date, liters: liters, unitPrice: price || 0,
         cost: Math.round(liters * (price || 0)), meter: meter,
@@ -4400,10 +4415,205 @@ function serviceModalView(id) {
           '<button class="btn btn-danger" data-act="reject-service" data-id="' + s.id + '">Reject</button>' : "") +
         (s.status === "Open" && s.approval === "Approved" && can("dataWrite") ? '<button class="btn btn-primary" data-act="complete-service" data-id="' + s.id + '">Complete work order</button>' : "") +
         (can("del") ? '<button class="btn btn-danger" data-act="delete-service" data-id="' + s.id + '">Delete</button>' : "") +
+        (isAdmin() ? '<button class="btn" data-act="edit-service" data-id="' + s.id + '">Edit record</button>' : "") +
         '<button class="btn" data-close="1">Close</button>';
       Array.prototype.forEach.call(foot.querySelectorAll("[data-close]"), function (b) { b.addEventListener("click", closeModal); });
     }
   }
+}
+/* ---- Admin-only record editing, used by the printable reports ---- */
+function adminOnly(what) {
+  if (isAdmin()) return true;
+  toast(what + " is available to the administrator only.", "err");
+  return false;
+}
+function reloadOpenReport() {
+  const fn = UI.reportReopen;
+  if (typeof fn === "function" && document.getElementById("reportScreen")) setTimeout(fn, 20);
+}
+function editBtn(act, id) {
+  return '<td class="no-print"><button class="btn btn-sm" data-act="' + act + '" data-id="' + id + '">Edit</button></td>';
+}
+function nonNeg(raw) {
+  if (raw === "") return 0;
+  const n = Number(raw);
+  return isFinite(n) && n >= 0 ? n : null;
+}
+function serviceEditModal(id) {
+  if (!adminOnly("Editing work orders")) return;
+  const s = DB.services.find(function (x) { return x.id === id; });
+  if (!s) { toast("That work order no longer exists.", "err"); return; }
+  const m = machineById(s.machineId) || {};
+  const cur = DB.settings.currency || "NPR";
+  const partTotal = sum(s.parts || [], function (p) { return p.qty * p.unitCost; });
+  const unitLabel = m.meterType === "KM" ? "km" : "h";
+  const body = '<div class="form-grid">' +
+    '<div class="field full"><label>Work order</label><div class="inp" style="background:var(--panel-2)">' + esc(s.wo) + " · " + esc(m.code || "—") + " · " + esc(s.type) + "</div></div>" +
+    fld("eDate", "Date", s.date, "date") +
+    fsel("eType", "Work type", ["Preventive", "Breakdown", "Repair", "Inspection"], s.type) +
+    fld("eTech", "Technician", s.technician || "", "text") +
+    fld("eMeter", "Meter at issue (" + unitLabel + ")", s.meter === undefined || s.meter === null ? "" : s.meter, "number", "One decimal, e.g. 12034.5", ' step="0.1" min="0"') +
+    fld("eHours", "Labour hours", s.laborHours || 0, "number", "", ' step="0.5" min="0"') +
+    fld("eLabour", "Labour cost (" + cur + ")", s.laborCost || 0, "number", "", ' step="1" min="0"') +
+    fld("eExternal", "External service cost (" + cur + ")", s.externalCost || 0, "number", "", ' step="1" min="0"') +
+    fld("eDown", "Downtime (hours)", s.downtime || 0, "number", "", ' step="0.5" min="0"') +
+    fsel("eStatus", "Status", ["Open", "Completed"], s.status || "Open") +
+    fta("eDesc", "Description", s.description || "", 3, true, true) +
+    fta("eNotes", "Notes, findings and closure remarks", s.notes || "", 2, false, true) +
+    "</div>" +
+    '<div class="hint">Parts already issued on this order stay at ' + money(partTotal) + " and keep their stock movement. A new order is the correct route when stock has to be returned.</div>";
+  openModal({
+    title: "Edit work order " + esc(s.wo), wide: true, body: body, saveLabel: "Save changes", after: reloadOpenReport,
+    onSave: function () {
+      const meter = nonNeg(val("eMeter"));
+      if (meter === null) return "Meter must be zero or a positive number.";
+      const hours = nonNeg(val("eHours"));
+      if (hours === null) return "Labour hours must be zero or a positive number.";
+      const labour = nonNeg(val("eLabour"));
+      if (labour === null) return "Labour cost must be zero or a positive number.";
+      const external = nonNeg(val("eExternal"));
+      if (external === null) return "External cost must be zero or a positive number.";
+      const down = nonNeg(val("eDown"));
+      if (down === null) return "Downtime must be zero or a positive number.";
+      if (!val("eDesc")) return "Describe the work carried out.";
+      s.date = val("eDate") || s.date;
+      s.type = val("eType");
+      s.technician = val("eTech");
+      s.meter = round1(meter);
+      s.laborHours = hours;
+      s.laborCost = labour;
+      s.externalCost = external;
+      s.downtime = down;
+      s.status = val("eStatus");
+      s.description = val("eDesc");
+      s.notes = val("eNotes");
+      if (s.status === "Completed" && !s.completed) s.completed = s.date;
+      if (s.status === "Open") s.completed = "";
+      s.updatedAt = nowISO();
+      audit("UPDATE", "service", s.id, "Work order " + s.wo + " edited by " + ((currentUser() || {}).name || "system"));
+      toast(s.wo + " updated", "ok");
+    }
+  });
+}
+function pmPlanEditModal(id) {
+  if (!adminOnly("Editing the PM plan")) return;
+  const p = DB.pm.find(function (x) { return x.id === id; });
+  if (!p) { toast("That PM task no longer exists.", "err"); return; }
+  const m = machineById(p.machineId) || {};
+  const unit = pmUnitKind(p.intervalType);
+  const isDays = unit === "Days";
+  const body = '<div class="form-grid">' +
+    '<div class="field full"><label>Machine</label><div class="inp" style="background:var(--panel-2)">' + esc(m.code || "—") + " · " + esc(p.task) + "</div></div>" +
+    fta("qTask", "Task", p.task || "", 2, true, true) +
+    fsel("qType", "Interval type", ["Hours", "KM", "Days"], unit) +
+    fld("qInterval", "Interval", p.interval || 0, "number", "Next due is recalculated from the interval and the last done point.", ' step="0.1" min="0"') +
+    (isDays ? fld("qLastDate", "Last done date", p.lastDate || "", "date") : fld("qLastMeter", "Last done meter", p.lastMeter || 0, "number", "", ' step="0.1" min="0"')) +
+    fld("qTech", "Technician", p.tech || "", "text") +
+    fsel("qActive", "Plan state", [["1", "Active"], ["0", "Retired"]], p.active ? "1" : "0") +
+    "</div>" +
+    '<div class="hint">Retiring the task removes it from the PM plan and the servicing report without deleting its completion history.</div>';
+  openModal({
+    title: "Edit PM task", wide: true, body: body, saveLabel: "Save task", after: reloadOpenReport,
+    onSave: function () {
+      if (!val("qTask")) return "Describe the task.";
+      const interval = nonNeg(val("qInterval"));
+      if (interval === null || interval <= 0) return "Interval must be greater than zero.";
+      const type = val("qType");
+      const active = val("qActive") === "1";
+      p.task = val("qTask");
+      p.intervalType = type;
+      p.interval = interval;
+      p.tech = val("qTech");
+      p.active = active;
+      if (type === "Days") {
+        const lastDate = val("qLastDate") || p.lastDate || todayISO();
+        p.lastDate = lastDate;
+        p.nextDate = addDays(lastDate, interval);
+        p.nextMeter = "";
+        p.lastMeter = round1(m.meter || 0);
+      } else {
+        const lastMeter = nonNeg(val("qLastMeter"));
+        if (lastMeter === null) return "Last done meter must be zero or a positive number.";
+        p.lastMeter = round1(lastMeter);
+        p.nextMeter = round1(lastMeter + interval);
+        p.lastDate = "";
+        p.nextDate = "";
+      }
+      p.updatedAt = nowISO();
+      audit("UPDATE", "pm", p.id, "PM task edited: " + p.task + " · interval " + num(p.interval) + " " + pmUnitLabel(type));
+      toast("PM task updated", "ok");
+    }
+  });
+}
+function pmLogEditModal(id) {
+  if (!adminOnly("Editing PM completion history")) return;
+  const l = DB.pmLog.find(function (x) { return x.id === id; });
+  if (!l) { toast("That PM record no longer exists.", "err"); return; }
+  const m = machineById(l.machineId) || (machineById((DB.pm.find(function (p) { return p.id === l.pmId; }) || {}).machineId) || {});
+  const unit = pmUnitKind(l.intervalType);
+  const isDays = unit === "Days";
+  const cur = DB.settings.currency || "NPR";
+  const body = '<div class="form-grid">' +
+    '<div class="field full"><label>Record</label><div class="inp" style="background:var(--panel-2)">' + esc(m.code || "—") + " · " + esc(l.task) + "</div></div>" +
+    fld("gDate", "Date completed", l.date || "", "date") +
+    fta("gTask", "Task", l.task || "", 2, true, true) +
+    fld("gInterval", "Interval", l.interval || 0, "number", "", ' step="0.1" min="0"') +
+    (isDays ? "" : fld("gMeter", "Meter at completion (" + meterUnit(m) + ")", l.meter || 0, "number", "Next due is recalculated from this reading.", ' step="0.1" min="0"')) +
+    fld("gTech", "Technician", l.technician || "", "text") +
+    fld("gCost", "Service cost (" + cur + ")", l.cost || 0, "number", "", ' step="1" min="0"') +
+    fld("gRef", "Service / invoice reference", l.ref || "", "text") +
+    fta("gParts", "Parts and consumables", l.parts || "", 2, false, true) +
+    fta("gNotes", "Work performed and findings", l.notes || "", 2, false, true) +
+    "</div>" +
+    '<div class="hint">The PM plan position is updated as well when this is the latest completion of the task.</div>';
+  openModal({
+    title: "Edit PM completion", wide: true, body: body, saveLabel: "Save record", after: reloadOpenReport,
+    onSave: function () {
+      const interval = nonNeg(val("gInterval"));
+      if (interval === null || interval <= 0) return "Interval must be greater than zero.";
+      const cost = nonNeg(val("gCost"));
+      if (cost === null) return "Service cost must be zero or a positive number.";
+      if (!val("gTask")) return "Describe the task.";
+      let meter = Number(l.meter) || 0;
+      if (!isDays) {
+        const raw = nonNeg(val("gMeter"));
+        if (raw === null) return "Meter must be zero or a positive number.";
+        meter = round1(raw);
+      }
+      l.date = val("gDate") || l.date;
+      l.task = val("gTask");
+      l.interval = interval;
+      l.meter = meter;
+      l.technician = val("gTech");
+      l.cost = cost;
+      l.ref = val("gRef");
+      l.parts = val("gParts");
+      l.notes = val("gNotes");
+      if (isDays) {
+        l.nextMeter = "";
+        l.nextDate = addDays(l.date, interval);
+      } else {
+        l.nextMeter = round1(meter + interval);
+        l.nextDate = "";
+      }
+      l.updatedAt = nowISO();
+      const p = DB.pm.find(function (x) { return x.id === l.pmId; });
+      if (p && (!p.lastMeter || p.lastMeter <= meter || p.lastLogId === l.id)) {
+        p.lastDate = l.date;
+        p.lastMeter = round1(meter);
+        p.tech = l.technician;
+        p.lastParts = l.parts;
+        p.lastRef = l.ref;
+        p.lastCost = l.cost;
+        p.notes = l.notes;
+        p.nextMeter = round1(meter + interval);
+        if (isDays) { p.lastDate = l.date; p.nextDate = l.nextDate; }
+        p.updatedAt = nowISO();
+      }
+      audit("UPDATE", "pmLog", l.id, "PM completion edited: " + l.task + " on " + (m.code || "") + " · " + l.date);
+      toast("PM record updated", "ok");
+    }
+  });
 }
 function decideService(id, decision) {
   if (!can("masterWrite")) { toast("Your role cannot approve work orders.", "err"); return; }
@@ -4825,7 +5035,7 @@ function pmDoneModal(id) {
     '<div class="form-grid">' +
       (isDays ? fld("dDate", "Date completed", todayISO(), "date") : "") +
       fld("dMeter", isDays ? "Meter reading at completion (" + meterLabel + ", optional)" : (isKm ? "Odometer / km at completion" : "Hour meter at completion"),
-        currentMeter, "number", "Machine currently reads " + num(currentMeter) + " " + meterLabel + ". Enter the reading after this service; it becomes the machine's current reading.") +
+        currentMeter, "number", "Machine currently reads " + meterFmt(currentMeter) + " " + meterLabel + ". Enter the reading after this service; it becomes the machine's current reading.") +
       fld("dTech", "Technician / fitter", p.tech || TECHNICIANS[0]) +
       fld("dCost", "Service cost (" + currency + ")", "", "number") +
       fld("dRef", "Service / invoice reference", "") +
@@ -4842,7 +5052,7 @@ function pmDoneModal(id) {
       } else {
         meter = Number(meterRaw);
         if (!isFinite(meter) || meter < 0) return "The meter reading must be a valid positive number.";
-        if (meter < currentMeter) return "The reading cannot be lower than the current machine reading of " + num(currentMeter) + " " + meterLabel + ".";
+        if (meter < currentMeter) return "The reading cannot be lower than the current machine reading of " + meterFmt(currentMeter) + " " + meterLabel + ".";
       }
       const costRaw = val("dCost");
       let cost = 0;
@@ -4867,7 +5077,7 @@ function pmDoneModal(id) {
         m.updatedAt = nowISO();
       }
       if (m && m.id && isKm) m.meterType = "KM";
-      const nextDue = isDays ? p.nextDate : num(p.nextMeter) + " " + pmUnitLabel(unit);
+      const nextDue = isDays ? p.nextDate : meterFmt(p.nextMeter) + " " + pmUnitLabel(unit);
       const log = {
         id: uid("pml"), pmId: p.id, machineId: p.machineId, task: p.task,
         date: date, intervalType: unit, interval: interval, meter: meter,
@@ -5427,7 +5637,7 @@ function machineTimeline(m) {
   const events = [];
   fuelLogs(m.id).forEach(function (x) {
     events.push({ ts: x.date + "T00:00", date: x.date, type: "Fuel", ref: x.invoice || x.station || "Fuel slip", site: x.site || "",
-      detail: num(x.liters, 1) + " L · " + (x.station || "—"), meter: num(x.meter) + " " + meterUnit(m), cost: Number(x.cost) || 0 });
+      detail: num(x.liters, 1) + " L · " + (x.station || "—"), meter: meterFmt(x.meter) + " " + meterUnit(m), cost: Number(x.cost) || 0 });
   });
   serviceLogs(m.id).forEach(function (s) {
     const c = serviceCost(s);
@@ -5441,20 +5651,20 @@ function machineTimeline(m) {
   });
   meterLogRows(m.id).forEach(function (l) {
     events.push({ ts: l.date + "T00:00", date: l.date, type: "Daily log", ref: l.shift || "Operational log", site: l.site || m.site,
-      detail: (l.work || l.notes || "Shift record") + (l.operator ? " · " + l.operator : ""), meter: (l.openReading === null || l.openReading === undefined ? "—" : num(l.openReading)) + " → " + num(l.reading) + " " + meterUnit(m), cost: null });
+      detail: (l.work || l.notes || "Shift record") + (l.operator ? " · " + l.operator : ""), meter: (l.openReading === null || l.openReading === undefined ? "—" : meterFmt(l.openReading)) + " → " + meterFmt(l.reading) + " " + meterUnit(m), cost: null });
   });
   const loggedPmIds = {};
   pmLogRows(m.id).forEach(function (l) {
     loggedPmIds[l.pmId] = 1;
     const unit = pmUnitKind(l.intervalType);
-    const reading = unit === "Days" ? "meter " + num(l.meter) + " " + meterUnit(m) : num(l.meter) + " " + pmUnitLabel(unit);
+    const reading = unit === "Days" ? "meter " + meterFmt(l.meter) + " " + meterUnit(m) : meterFmt(l.meter) + " " + pmUnitLabel(unit);
     events.push({ ts: l.date + "T00:00", date: l.date, type: "PM done", ref: l.task, site: l.site || m.site,
       detail: (l.technician ? l.technician : "—") + " · interval " + num(l.interval) + " " + pmUnitLabel(unit) + " · next " + pmLogNextText(l) + (l.parts ? " · parts: " + l.parts : "") + (l.notes ? " · " + l.notes : ""),
       meter: reading, cost: Number(l.cost) || 0 });
   });
   DB.pm.filter(function (p) { return p.machineId === m.id && p.lastDate && !loggedPmIds[p.id]; }).forEach(function (p) {
     events.push({ ts: p.lastDate + "T00:00", date: p.lastDate, type: "PM done", ref: p.task, site: "",
-      detail: p.task + (p.tech ? " · " + p.tech : ""), meter: p.intervalType === "Days" ? "—" : num(p.lastMeter) + " " + (p.intervalType === "KM" ? "km" : "h"), cost: null });
+      detail: p.task + (p.tech ? " · " + p.tech : ""), meter: p.intervalType === "Days" ? "—" : meterFmt(p.lastMeter) + " " + (p.intervalType === "KM" ? "km" : "h"), cost: null });
   });
   DB.audit.filter(function (a) { return a.entity === "machine" && a.entityId === m.id; }).forEach(function (a) {
     events.push({ ts: a.ts, date: String(a.ts || "").slice(0, 10), type: "Asset record", ref: a.action || "UPDATE", site: m.site, detail: a.detail || "", meter: "—", cost: null });
@@ -5470,7 +5680,7 @@ function machineReportHTML(m) {
     const prev = logs[i + 1];
     const d = prev ? logs[i].meter - prev.meter : 0;
     const rate = d > 0 ? logs[i].liters / d : 0;
-    fuelRows.push("<tr><td>" + esc(logs[i].date) + '</td><td class="num">' + num(logs[i].liters, 1) + '</td><td class="num">' + num(logs[i].unitPrice, 1) + '</td><td class="num">' + num(logs[i].cost) + '</td><td class="num">' + num(logs[i].meter) + '</td><td class="num">' + (d ? num(d) : "—") + '</td><td class="num">' + (rate ? num(rate, 2) : "—") + "</td><td>" + esc(logs[i].station) + "</td></tr>");
+    fuelRows.push("<tr><td>" + esc(logs[i].date) + '</td><td class="num">' + num(logs[i].liters, 1) + '</td><td class="num">' + num(logs[i].unitPrice, 1) + '</td><td class="num">' + num(logs[i].cost) + '</td><td class="num">' + meterFmt(logs[i].meter) + '</td><td class="num">' + (d ? num(d) : "—") + '</td><td class="num">' + (rate ? num(rate, 2) : "—") + "</td><td>" + esc(logs[i].station) + "</td></tr>");
   }
   const svcs = DB.services.filter(function (s) { return s.machineId === m.id && s.date >= from; }).slice().sort(function (a, b) { return a.date > b.date ? -1 : 1; });
   const svcRows = svcs.map(function (s) {
@@ -5491,11 +5701,11 @@ function machineReportHTML(m) {
     partRows.push("<tr><td>" + esc(mv.date) + "</td><td>" + esc(mv.ref || "Direct issue") + '</td><td>' + esc(part.partNo || "—") + "</td><td>" + esc(part.name || "") + '</td><td class="small">' + esc(mv.site || "—") + '</td><td class="small mono">' + esc(mv.bin || "—") + '</td><td class="num">' + mv.qty + " " + esc(part.unit || "") + '</td><td class="num">' + num(mv.qty * mv.unitCost) + "</td></tr>");
   });
   const pmRows = DB.pm.filter(function (p) { return p.machineId === m.id && p.active; }).map(function (p, i) {
-    return "<tr><td>" + esc(p.task) + "</td><td>" + p.interval + " " + (p.intervalType === "KM" ? "km" : (p.intervalType === "Days" ? "d" : "h")) + "</td><td>" + (p.intervalType === "Days" ? esc(p.lastDate) : num(p.lastMeter)) + "</td><td>" + (p.intervalType === "Days" ? esc(p.nextDate) : num(p.nextMeter)) + "</td><td>" + esc(pmState(p).label) + "</td><td>" + esc(p.tech) + "</td></tr>";
+    return "<tr><td>" + esc(p.task) + "</td><td>" + p.interval + " " + (p.intervalType === "KM" ? "km" : (p.intervalType === "Days" ? "d" : "h")) + "</td><td>" + (p.intervalType === "Days" ? esc(p.lastDate) : meterFmt(p.lastMeter)) + "</td><td>" + (p.intervalType === "Days" ? esc(p.nextDate) : meterFmt(p.nextMeter)) + "</td><td>" + esc(pmState(p).label) + "</td><td>" + esc(p.tech) + "</td></tr>";
   });
   const pmHistoryRows = pmLogRows(m.id).slice().reverse().map(function (l) {
     const u = pmUnitKind(l.intervalType);
-    return "<tr><td>" + esc(l.date) + "</td><td>" + esc(l.task) + "</td><td>" + num(l.interval) + " " + pmUnitLabel(u, true) + "</td><td>" + num(l.meter) + " " + (m.meterType === "KM" ? "km" : "h") +
+    return "<tr><td>" + esc(l.date) + "</td><td>" + esc(l.task) + "</td><td>" + num(l.interval) + " " + pmUnitLabel(u, true) + "</td><td>" + meterFmt(l.meter) + " " + (m.meterType === "KM" ? "km" : "h") +
       "</td><td>" + esc(pmLogNextText(l)) + "</td><td>" + esc(l.technician || "—") + "</td><td>" + esc((l.parts || "—") + (l.notes ? " · " + l.notes : "")) + "</td><td>" + esc(l.ref || "—") + "</td><td>" + num(l.cost) + "</td></tr>";
   });
   const timelineRows = machineTimeline(m).map(function (x) {
@@ -5506,7 +5716,7 @@ function machineReportHTML(m) {
     '<div class="rp-asset"><div><div class="rp-asset-code">Asset ' + esc(m.code) + "</div><div class=\"rp-asset-name\">" + esc(m.type) + " · " + esc(m.make) + " " + esc(m.model) + "</div>" +
       '<div style="font-size:8.6px;color:#69747C;margin-top:2px">Serial ' + esc(m.serial) + " · model year " + esc(m.year) + " · " + esc(m.site) + " · " + esc(m.dept) + "</div>" +
       '<div style="font-size:8.6px;color:#69747C;margin-top:1px">Location ' + esc(m.locationDetail || "—") + " · condition " + esc(m.condition || "—") + " · custodian " + esc(m.custodian || "—") + " · verified " + (m.lastVerified ? esc(m.lastVerified) : "never") + "</div></div>" +
-      '<div class="rp-asset-right">Status <b>' + esc(m.status) + "</b><br>" + (m.meterType === "KM" ? "Odometer" : "Hour meter") + " <b>" + num(m.meter) + "</b><br>PM position <b>" + esc(st.label) + "</b></div></div>" +
+      '<div class="rp-asset-right">Status <b>' + esc(m.status) + "</b><br>" + (m.meterType === "KM" ? "Odometer" : "Hour meter") + " <b>" + meterFmt(m.meter) + "</b><br>PM position <b>" + esc(st.label) + "</b></div></div>" +
     '<div class="rp-section"><h4>01 · Identification and specification</h4>' + rpKpis([
       ["Asset code", esc(m.code)], ["Machine type", esc(m.type)], ["Category", esc(m.category)], ["Make and model", esc(m.make) + " " + esc(m.model)],
       ["Serial number", esc(m.serial)], ["Model year", esc(m.year)], ["Site", esc(m.site)], ["Department", esc(m.dept)],
@@ -5682,6 +5892,7 @@ function serviceCost(s) {
   return { parts: parts, labour: Number(s.laborCost) || 0, external: Number(s.externalCost) || 0, total: parts + (Number(s.laborCost) || 0) + (Number(s.externalCost) || 0) };
 }
 function openMaintenanceReport(machineId) {
+  if (!isAdmin()) { toast("The maintenance detail report is available to the administrator only.", "err"); return; }
   const list = reportMachines(machineId);
   const services = [];
   list.forEach(function (m) {
@@ -5701,12 +5912,12 @@ function openMaintenanceReport(machineId) {
     const last = rows.length ? rows[rows.length - 1] : null;
     return "<tr><td>" + esc(m.code) + "</td><td>" + esc(m.type) + " " + esc(m.model) + "</td><td>" + esc(m.site) + '</td><td class="num">' + rows.length + "</td>" +
       '<td class="num">' + rows.filter(function (s) { return s.type === "Breakdown"; }).length + '</td><td class="num">' + num(c.parts) + '</td><td class="num">' + num(c.labour + c.external) +
-      '</td><td class="num">' + num(c.down) + ' h</td><td class="num">' + num(m.meter) + " " + meterUnit(m) + '</td><td>' + (last ? esc(shortDate(last.date)) : "—") + "</td></tr>";
+      '</td><td class="num">' + num(c.down) + ' h</td><td class="num">' + meterFmt(m.meter) + " " + meterUnit(m) + '</td><td>' + (last ? esc(shortDate(last.date)) : "—") + "</td></tr>";
   });
   const detail = services.map(function (x) {
     const s = x.s, m = x.m, c = serviceCost(s);
     return "<tr><td>" + esc(s.date) + '</td><td class="mono">' + esc(s.wo) + "</td><td>" + esc(m.code) + "</td><td>" + esc(s.type) + "</td><td>" + esc(s.description) + "</td>" +
-      '<td class="small">' + esc(s.technician) + '</td><td class="num">' + num(s.meter) + '</td><td class="num">' + num(c.parts) + '</td><td class="num">' + num(c.labour + c.external) + '</td><td class="num">' + num(s.downtime) + ' h</td><td class="small">' + esc(s.status || "Closed") + "</td></tr>";
+      '<td class="small">' + esc(s.technician) + '</td><td class="num">' + meterFmt(s.meter) + '</td><td class="num">' + num(c.parts) + '</td><td class="num">' + num(c.labour + c.external) + '</td><td class="num">' + num(s.downtime) + ' h</td><td class="small">' + esc(s.status || "Closed") + "</td></tr>";
   });
   const partLines = [];
   services.forEach(function (x) {
@@ -5785,6 +5996,7 @@ function exportAssetRegisterCSV() {
   toast("Fixed asset register CSV downloaded", "ok");
 }
 function openCostReport() {
+  if (!isAdmin()) { toast("The repair and maintenance cost report is available to the administrator only.", "err"); return; }
   const from = daysAgo(365);
   const svcs = DB.services.filter(function (s) { return s.date >= from; });
   const totals = svcs.reduce(function (a, s) {
@@ -5885,6 +6097,8 @@ function exportMaintenanceCSV(machineId) {
   toast("Maintenance report CSV downloaded", "ok");
 }
 function openServiceReport(machineId) {
+  if (!isAdmin()) { toast("The servicing detail report is available to the administrator only.", "err"); return; }
+  UI.reportReopen = function () { openServiceReport(machineId); };
   const list = reportMachines(machineId);
   const ids = list.map(function (m) { return m.id; });
   const tasks = DB.pm.filter(function (p) { return ids.indexOf(p.machineId) >= 0 && p.active; });
@@ -5903,27 +6117,27 @@ function openServiceReport(machineId) {
   const pmHistoryRows = pmHistory.map(function (x) {
     const u = pmUnitKind(x.l.intervalType);
     return "<tr><td>" + esc(x.l.date) + "</td><td>" + esc(x.m.code) + "</td><td>" + esc(x.l.task) + "</td><td>" + num(x.l.interval) + " " + pmUnitLabel(u, true) +
-      "</td><td>" + num(x.l.meter) + " " + (x.m.meterType === "KM" ? "km" : "h") + "</td><td>" + esc(pmLogNextText(x.l)) + "</td><td class=\"small\">" + esc(x.l.technician || "—") +
-      "</td><td class=\"small\">" + esc((x.l.parts || "—") + (x.l.notes ? " · " + x.l.notes : "")) + "</td><td class=\"num\">" + num(x.l.cost) + "</td></tr>";
+      "</td><td>" + meterFmt(x.l.meter) + " " + (x.m.meterType === "KM" ? "km" : "h") + "</td><td>" + esc(pmLogNextText(x.l)) + "</td><td class=\"small\">" + esc(x.l.technician || "—") +
+      "</td><td class=\"small\">" + esc((x.l.parts || "—") + (x.l.notes ? " · " + x.l.notes : "")) + "</td><td class=\"num\">" + num(x.l.cost) + "</td>" + editBtn("edit-pmlog", x.l.id) + "</tr>";
   });
   const pmRows = states.sort(function (a, b) { return a.st.left - b.st.left; }).map(function (x) {
     const m = machineById(x.p.machineId) || {};
     return "<tr><td>" + esc(m.code || "—") + "</td><td>" + esc(m.site || "—") + "</td><td>" + esc(x.p.task) + '</td><td class="num">' + num(x.p.interval) + " " + (x.p.intervalType === "KM" ? "km" : (x.p.intervalType === "Days" ? "days" : "h")) +
-      '</td><td class="num">' + (x.p.intervalType === "Days" ? esc(x.p.lastDate) : num(x.p.lastMeter)) + '</td><td class="num">' + (x.p.intervalType === "Days" ? esc(x.p.nextDate) : num(x.p.nextMeter)) +
-      '</td><td><span class="tag ' + (x.st.state === "overdue" ? "bad" : (x.st.state === "soon" ? "warn" : "ok")) + '">' + esc(x.st.label) + '</span></td><td class="small">' + esc(x.p.tech) + "</td></tr>";
+      '</td><td class="num">' + (x.p.intervalType === "Days" ? esc(x.p.lastDate) : meterFmt(x.p.lastMeter)) + '</td><td class="num">' + (x.p.intervalType === "Days" ? esc(x.p.nextDate) : meterFmt(x.p.nextMeter)) +
+      '</td><td><span class="tag ' + (x.st.state === "overdue" ? "bad" : (x.st.state === "soon" ? "warn" : "ok")) + '">' + esc(x.st.label) + '</span></td><td class="small">' + esc(x.p.tech) + "</td>" + editBtn("edit-pmplan", x.p.id) + "</tr>";
   });
   const serviceRows = history.map(function (x) {
     const c = serviceCost(x.s);
     return "<tr><td>" + esc(x.s.date) + '</td><td>' + esc(x.m.code) + '</td><td class="mono">' + esc(x.s.wo) + "</td><td>" + esc(x.s.type) + "</td><td>" + esc(x.s.description) + '</td><td class="small">' + esc(x.s.technician) +
-      '</td><td class="num">' + num(x.s.meter) + '</td><td class="num">' + num(c.total) + '</td><td class="num">' + num(x.s.downtime) + " h</td></tr>";
+      '</td><td class="num">' + meterFmt(x.s.meter) + '</td><td class="num">' + num(c.total) + '</td><td class="num">' + num(x.s.downtime) + " h</td>" + editBtn("edit-service", x.s.id) + "</tr>";
   });
   const meterRows = list.map(function (m) {
     const u = meterUsage(m, 30);
     const last = lastServiceRecord(m);
     const since = last && last.meter ? Math.max(0, m.meter - Number(last.meter)) : null;
     const st = worstPm(m);
-    return "<tr><td>" + esc(m.code) + '</td><td>' + esc(m.type) + '</td><td class="num">' + num(m.meter) + " " + meterUnit(m) + '</td><td class="num">' + (last ? num(last.meter) : "—") +
-      '</td><td class="num">' + (since === null ? "—" : num(since)) + '</td><td class="num">' + (u.perDay === null ? "—" : num(u.perDay, 1)) + '</td><td class="num">' + (last ? esc(last.date) : "—") +
+    return "<tr><td>" + esc(m.code) + '</td><td>' + esc(m.type) + '</td><td class="num">' + meterFmt(m.meter) + " " + meterUnit(m) + '</td><td class="num">' + (last ? meterFmt(last.meter) : "—") +
+      '</td><td class="num">' + (since === null ? "—" : meterFmt(since)) + '</td><td class="num">' + (u.perDay === null ? "—" : num(u.perDay, 1)) + '</td><td class="num">' + (last ? esc(last.date) : "—") +
       '</td><td><span class="tag ' + (st.state === "overdue" ? "bad" : (st.state === "soon" ? "warn" : "ok")) + '">' + esc(st.label) + "</span></td></tr>";
   });
   const scopeText = machineId ? "asset " + (list[0] ? list[0].code : "") : num(list.length) + " active assets";
@@ -5933,13 +6147,13 @@ function openServiceReport(machineId) {
       ["No PM plan", num(noPlan)], ["Service records", num(history.length + pmHistory.length)], ["Assets with daily log", num(list.filter(function (m) { return latestMeterLog(m); }).length)], ["Daily readings on file", num(sum(list, function (m) { return meterLogRows(m.id).length; }))]
     ]) + "</div>" +
     '<div class="rp-section"><h4>02 · Preventive maintenance plan</h4>' +
-      rpTable([["Machine", 8], ["Site", 10], ["Task", 28], ["Interval", 8, 1], ["Last done", 9, 1], ["Next due", 9, 1], ["Position", 13], ["Technician", 15]], pmRows) +
-      '<div class="rp-note">Meter-based intervals use the latest daily reading; calendar intervals use the next date. Overdue items are ranked first.</div></div>' +
+      rpTable([["Machine", 8], ["Site", 9], ["Task", 24], ["Interval", 8, 1], ["Last done", 9, 1], ["Next due", 9, 1], ["Position", 11], ["Technician", 13], ["", 7]], pmRows) +
+      '<div class="rp-note">Meter-based intervals use the latest daily reading; calendar intervals use the next date. Overdue items are ranked first. Edit opens the task so the interval, last done point or technician can be corrected.</div></div>' +
     '<div class="rp-section"><h4>03 · PM completion history</h4>' +
-      rpTable([["Date", 9], ["Machine", 8], ["Task", 20], ["Interval", 8, 1], ["Meter", 8, 1], ["Next due", 10, 1], ["Technician", 12], ["Parts / work", 18], ["Cost", 7, 1]], pmHistoryRows) +
-      '<div class="rp-note">' + pmHistory.length + " PM completions recorded. Each line keeps the technician, parts, reading, interval and next due point for the service.</div></div>" +
+      rpTable([["Date", 9], ["Machine", 8], ["Task", 16], ["Interval", 8, 1], ["Meter", 8, 1], ["Next due", 10, 1], ["Technician", 11], ["Parts / work", 16], ["Cost", 7, 1], ["", 7]], pmHistoryRows) +
+      '<div class="rp-note">' + pmHistory.length + " PM completions recorded. Each line keeps the technician, parts, reading, interval and next due point for the service. Edit corrects the date, reading, cost or parts on the record.</div></div>" +
     '<div class="rp-section"><h4>04 · Work order and inspection history</h4>' +
-      rpTable([["Date", 10], ["Machine", 8], ["WO", 11], ["Type", 9], ["Description", 25], ["Technician", 15], ["Meter", 8, 1], ["Cost", 8, 1], ["Down", 6, 1]], serviceRows) + "</div>" +
+      rpTable([["Date", 9], ["Machine", 8], ["WO", 10], ["Type", 8], ["Description", 21], ["Technician", 12], ["Meter", 8, 1], ["Cost", 8, 1], ["Down", 6, 1], ["", 7]], serviceRows) + "</div>" +
     '<div class="rp-section"><h4>05 · Meter comparison since last service</h4>' +
       rpTable([["Machine", 9], ["Type", 18], ["Latest meter", 11, 1], ["Last service", 11, 1], ["Since service", 11, 1], ["Per day, 30d", 11, 1], ["Last date", 10], ["PM position", 19]], meterRows) + "</div>" +
     rpSign() + rpFoot("Servicing detail");
@@ -6004,9 +6218,9 @@ function openDailyLogReport(machineId) {
   const shown = rows.slice(0, 500);
   const detail = shown.map(function (x) {
     const l = x.l, m = x.m;
-    const opening = l.openReading === null || l.openReading === undefined ? "—" : num(l.openReading);
+    const opening = l.openReading === null || l.openReading === undefined ? "—" : meterFmt(l.openReading);
     return "<tr><td>" + esc(shortDate(l.date)) + '</td><td>' + esc(m.code) + '</td><td>' + esc(l.shift || "—") + '</td><td>' + esc(l.operator || "—") +
-      '</td><td>' + esc(l.site || "—") + '</td><td class="num">' + opening + " → " + num(l.reading) + " " + meterUnit(m) + '</td><td class="num">' + (x.used === null ? "—" : num(x.used)) +
+      '</td><td>' + esc(l.site || "—") + '</td><td class="num">' + opening + " → " + meterFmt(l.reading) + " " + meterUnit(m) + '</td><td class="num">' + (x.used === null ? "—" : meterFmt(x.used)) +
       '</td><td class="num">' + num(l.idle || 0, 1) + " / " + num(l.down || 0, 1) +
       '</td><td><div>' + esc(l.work || "—") + '</div><div class="rp-smallsub">' + esc(l.notes || "") + "</div></td></tr>";
   });
@@ -6817,6 +7031,9 @@ function handleAction(act, el, id) {
     case "fleet-report": openFleetReport(); return;
     case "stock-report": openStockReport(); return;
     case "asset-register-report": openAssetRegisterReport(); return;
+    case "edit-service": serviceEditModal(id); return;
+    case "edit-pmplan": pmPlanEditModal(id); return;
+    case "edit-pmlog": pmLogEditModal(id); return;
     case "cost-report": openCostReport(); return;
     case "add-initiative": initiativeModal(""); return;
     case "edit-initiative": initiativeModal(id); return;
