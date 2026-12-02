@@ -2227,9 +2227,9 @@ function pmState(p) {
   const latest = m ? latestMeterLog(m) : null;
   const meter = Math.max(latest ? Number(latest.reading) || 0 : 0, m ? Number(m.meter) || 0 : 0);
   const left = Number(p.nextMeter) - meter;
-  if (left < 0) return { state: "overdue", label: Math.abs(left) + (unit === "KM" ? " km overdue" : " h overdue"), left: left, color: "bad" };
-  if (left <= Math.max(1, Math.round(p.interval * soon))) return { state: "soon", label: "due in " + left + (unit === "KM" ? " km" : " h"), left: left, color: "warn" };
-  return { state: "ok", label: "due in " + left + (unit === "KM" ? " km" : " h"), left: left, color: "ok" };
+  if (left < 0) return { state: "overdue", label: num(Math.abs(left), 1) + (unit === "KM" ? " km overdue" : " h overdue"), left: left, color: "bad" };
+  if (left <= Math.max(1, Math.round(p.interval * soon))) return { state: "soon", label: "due in " + num(left, 1) + (unit === "KM" ? " km" : " h"), left: left, color: "warn" };
+  return { state: "ok", label: "due in " + num(left, 1) + (unit === "KM" ? " km" : " h"), left: left, color: "ok" };
 }
 function worstPm(m) {
   const list = DB.pm.filter(function (p) { return p.machineId === m.id && p.active; });
@@ -2919,15 +2919,17 @@ function mtService(m) {
   const pm = pmLogRows(m.id).slice().reverse();
   return '<div class="panel"><div class="panel-head"><div class="panel-title">PM servicing record <span class="sub">' + num(pm.length) + ' completions</span></div><span style="flex:1"></span>' +
     '<button class="btn btn-sm" data-act="service-report" data-id="' + m.id + '">' + ic("clock") + ' Servicing report</button></div>' +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:8%"><col style="width:20%"><col style="width:8%"><col style="width:9%"><col style="width:10%"><col style="width:13%"><col style="width:22%"><col style="width:8%"><col style="width:8%"></colgroup>' +
-    '<thead><tr><th>Date</th><th>PM task</th><th>Interval</th><th class="num">Meter</th><th class="num">Next due</th><th>Technician</th><th>Parts / work</th><th>Reference</th><th class="num">Cost</th></tr></thead><tbody>' +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:8%"><col style="width:18%"><col style="width:7%"><col style="width:8%"><col style="width:9%"><col style="width:11%"><col style="width:17%"><col style="width:7%"><col style="width:7%"><col style="width:11%"></colgroup>' +
+    '<thead><tr><th>Date</th><th>PM task</th><th>Interval</th><th class="num">Meter</th><th class="num">Next due</th><th>Technician</th><th>Parts / work</th><th>Reference</th><th class="num">Cost</th><th class="no-print"></th></tr></thead><tbody>' +
     (pm.length ? pm.map(function (l) {
       const u = pmUnitKind(l.intervalType);
       return "<tr><td>" + esc(l.date) + '</td><td class="small trunc">' + esc(l.task) + '</td><td class="small mono">' + num(l.interval) + " " + pmUnitLabel(u, true) +
         '</td><td class="num">' + meterFmt(l.meter) + " " + meterUnit(m) + '</td><td class="num small">' + esc(pmLogNextText(l)) +
         '</td><td class="small trunc">' + esc(l.technician || "—") + '</td><td class="small"><div>' + esc(l.parts || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
-        '</div></td><td class="small mono trunc">' + esc(l.ref || "—") + '</td><td class="num">' + num(l.cost) + "</td></tr>";
-    }).join("") : '<tr><td colspan="9" class="tbl-empty">No PM completions recorded yet. Mark a task done to create the servicing record.</td></tr>') +
+        '</div></td><td class="small mono trunc">' + esc(l.ref || "—") + '</td><td class="num">' + num(l.cost) +
+        (isAdmin() ? '</td><td class="no-print"><button class="btn btn-sm" data-act="edit-pmlog" data-id="' + l.id + '" title="Edit this PM record">' + ic("edit") +
+          '</button> <button class="btn btn-sm" data-act="delete-pmlog" data-id="' + l.id + '" title="Delete this PM record">' + ic("trash") + "</button></td>" : "<td></td>") + "</tr>";
+    }).join("") : '<tr><td colspan="10" class="tbl-empty">No PM completions recorded yet. Mark a task done to create the servicing record.</td></tr>') +
     "</tbody></table></div>" +
     '<div class="panel-foot">Each record keeps the task, technician, odometer or hour-meter reading, interval, parts used, next due point, reference and cost. PM positions recalculate automatically from the latest daily log or meter reading.</div></div>' +
     '<div class="panel"><div class="panel-head"><div class="panel-title">Work order history <span class="sub">repairs, breakdowns and inspections</span></div><span style="flex:1"></span>' +
@@ -4434,6 +4436,10 @@ function reloadOpenReport() {
 function editBtn(act, id) {
   return '<td class="no-print"><button class="btn btn-sm" data-act="' + act + '" data-id="' + id + '">Edit</button></td>';
 }
+function pmRecActions(id) {
+  return '<td class="no-print"><button class="btn btn-sm" data-act="edit-pmlog" data-id="' + id + '" title="Edit this PM record">' + ic("edit") +
+    '</button> <button class="btn btn-sm" data-act="delete-pmlog" data-id="' + id + '" title="Delete this PM record">' + ic("trash") + "</button></td>";
+}
 function nonNeg(raw) {
   if (raw === "") return 0;
   const n = Number(raw);
@@ -4614,6 +4620,40 @@ function pmLogEditModal(id) {
       toast("PM record updated", "ok");
     }
   });
+}
+function deletePmLog(id) {
+  if (!adminOnly("Deleting PM completions")) return;
+  const l = DB.pmLog.find(function (x) { return x.id === id; });
+  if (!l) { toast("That PM record no longer exists.", "err"); return; }
+  const m = machineById(l.machineId) || {};
+  if (!confirm("Delete the PM completion of " + l.task + " on " + (m.code || "this machine") + " dated " + l.date + "? The plan position is recalculated from the remaining records.")) return;
+  DB.pmLog = DB.pmLog.filter(function (x) { return x.id !== id; });
+  const p = DB.pm.find(function (x) { return x.id === l.pmId; });
+  if (p && p.lastLogId === l.id) {
+    const unit = pmUnitKind(p.intervalType);
+    const rest = pmLogRows(p.machineId).filter(function (x) { return x.pmId === p.id; });
+    const last = rest[rest.length - 1];
+    if (last) {
+      p.lastLogId = last.id;
+      p.lastMeter = round1(last.meter);
+      p.lastDate = last.date;
+      p.lastParts = last.parts;
+      p.lastRef = last.ref;
+      p.lastCost = last.cost;
+      p.notes = last.notes;
+      p.tech = last.technician || p.tech;
+      if (unit === "Days") p.nextDate = addDays(last.date, p.interval);
+      else p.nextMeter = round1((Number(last.meter) || 0) + p.interval);
+    } else {
+      p.lastLogId = "";
+    }
+    p.updatedAt = nowISO();
+  }
+  audit("DELETE", "pmLog", id, "PM completion deleted: " + l.task + " · " + l.date + " · " + (m.code || ""));
+  saveDB();
+  toast("PM record deleted", "ok");
+  reloadOpenReport();
+  render();
 }
 function decideService(id, decision) {
   if (!can("masterWrite")) { toast("Your role cannot approve work orders.", "err"); return; }
@@ -6118,7 +6158,7 @@ function openServiceReport(machineId) {
     const u = pmUnitKind(x.l.intervalType);
     return "<tr><td>" + esc(x.l.date) + "</td><td>" + esc(x.m.code) + "</td><td>" + esc(x.l.task) + "</td><td>" + num(x.l.interval) + " " + pmUnitLabel(u, true) +
       "</td><td>" + meterFmt(x.l.meter) + " " + (x.m.meterType === "KM" ? "km" : "h") + "</td><td>" + esc(pmLogNextText(x.l)) + "</td><td class=\"small\">" + esc(x.l.technician || "—") +
-      "</td><td class=\"small\">" + esc((x.l.parts || "—") + (x.l.notes ? " · " + x.l.notes : "")) + "</td><td class=\"num\">" + num(x.l.cost) + "</td>" + editBtn("edit-pmlog", x.l.id) + "</tr>";
+      "</td><td class=\"small\">" + esc((x.l.parts || "—") + (x.l.notes ? " · " + x.l.notes : "")) + "</td><td class=\"num\">" + num(x.l.cost) + "</td>" + pmRecActions(x.l.id) + "</tr>";
   });
   const pmRows = states.sort(function (a, b) { return a.st.left - b.st.left; }).map(function (x) {
     const m = machineById(x.p.machineId) || {};
@@ -6150,7 +6190,7 @@ function openServiceReport(machineId) {
       rpTable([["Machine", 8], ["Site", 9], ["Task", 24], ["Interval", 8, 1], ["Last done", 9, 1], ["Next due", 9, 1], ["Position", 11], ["Technician", 13], ["", 7]], pmRows) +
       '<div class="rp-note">Meter-based intervals use the latest daily reading; calendar intervals use the next date. Overdue items are ranked first. Edit opens the task so the interval, last done point or technician can be corrected.</div></div>' +
     '<div class="rp-section"><h4>03 · PM completion history</h4>' +
-      rpTable([["Date", 9], ["Machine", 8], ["Task", 16], ["Interval", 8, 1], ["Meter", 8, 1], ["Next due", 10, 1], ["Technician", 11], ["Parts / work", 16], ["Cost", 7, 1], ["", 7]], pmHistoryRows) +
+      rpTable([["Date", 9], ["Machine", 8], ["Task", 14], ["Interval", 8, 1], ["Meter", 8, 1], ["Next due", 10, 1], ["Technician", 11], ["Parts / work", 14], ["Cost", 7, 1], ["", 11]], pmHistoryRows) +
       '<div class="rp-note">' + pmHistory.length + " PM completions recorded. Each line keeps the technician, parts, reading, interval and next due point for the service. Edit corrects the date, reading, cost or parts on the record.</div></div>" +
     '<div class="rp-section"><h4>04 · Work order and inspection history</h4>' +
       rpTable([["Date", 9], ["Machine", 8], ["WO", 10], ["Type", 8], ["Description", 21], ["Technician", 12], ["Meter", 8, 1], ["Cost", 8, 1], ["Down", 6, 1], ["", 7]], serviceRows) + "</div>" +
@@ -7034,6 +7074,7 @@ function handleAction(act, el, id) {
     case "edit-service": serviceEditModal(id); return;
     case "edit-pmplan": pmPlanEditModal(id); return;
     case "edit-pmlog": pmLogEditModal(id); return;
+    case "delete-pmlog": deletePmLog(id); return;
     case "cost-report": openCostReport(); return;
     case "add-initiative": initiativeModal(""); return;
     case "edit-initiative": initiativeModal(id); return;
