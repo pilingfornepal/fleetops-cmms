@@ -157,6 +157,9 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .tbl td.trunc,.tbl .trunc{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
 .tbl .cell-code,.tbl .num{white-space:nowrap}
 .tbl col{width:auto !important}
+.tbl.tight thead th{padding-left:5px;padding-right:5px}
+.tbl.tight tbody td{padding-left:5px;padding-right:5px}
+.tbl thead th:last-child,.tbl tbody td:last-child{padding-right:5px}
 .tbl tbody tr.grp td{border-top:1px solid var(--line)}
 .tbl tbody tr:hover{background:#FBFAF6}
 .tbl tbody tr:last-child td{border-bottom:0}
@@ -186,6 +189,19 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .cell-code.link{color:var(--amber-2);cursor:pointer}
 .cell-code.link:hover{text-decoration:underline}
 .num{white-space:nowrap}
+
+/* ============================ BULK SELECTION ============================ */
+.selcol{width:26px;min-width:26px;padding-left:7px;padding-right:2px}
+.tbl thead th.selcol{padding-left:7px;padding-right:2px}
+.tbl td.selcol input,.tbl th.selcol input{width:15px;height:15px;margin:0;accent-color:#C0821A;cursor:pointer;display:block}
+.tbl tbody tr.selrow td{background:#FBF3E4}
+.tbl tbody tr.selrow:hover td{background:#F7EBD3}
+.bulkbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:8px 12px;background:#FBF3E4;
+  border-bottom:1px solid #E4D0A4;position:sticky;top:0;z-index:6}
+.bulkbar .bulkcount{font-family:var(--f-mono);font-size:13px;font-weight:600;color:var(--ink)}
+.bulkbar .bulkcount span{font-family:var(--f-body);font-weight:400;color:var(--muted);margin-left:4px}
+.bulkbar .btn{height:29px}
+.bulkhint{font-size:11px;color:var(--muted);padding:7px 12px;border-bottom:1px solid var(--line-2);background:#FCFAF4}
 
 /* ============================ PILLS / TAGS ============================ */
 .pill{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:2px;font-size:10.5px;font-weight:600;
@@ -2678,6 +2694,275 @@ function viewDashboard() {
 }
 
 /* ============================ 16. VIEW: MACHINE REGISTER ============================ */
+/* ============================ 16b. BULK SELECTION ============================ */
+UI.selMode = UI.selMode || "";
+UI.selStore = UI.selStore || {};
+const SEL_LABELS = { machines: "machine", parts: "part number", wo: "work order", fuel: "fuel entry", moves: "stock movement" };
+const SEL_PLURALS = { machines: "machines", parts: "part numbers", wo: "work orders", fuel: "fuel entries", moves: "stock movements" };
+function selPlural(key, n) { return n === 1 ? (SEL_LABELS[key] || "record") : (SEL_PLURALS[key] || "records"); }
+function selIds(key) {
+  if (!UI.selStore[key]) UI.selStore[key] = [];
+  return UI.selStore[key];
+}
+function selOn(key) { return UI.selMode === key; }
+function selHas(key, id) { return selIds(key).indexOf(id) >= 0; }
+function selClear(key) { UI.selStore[key] = []; }
+function selExit(key) { selClear(key || UI.selMode); UI.selMode = ""; }
+function selCell(key, id) {
+  return '<td class="selcol"><input type="checkbox" data-sel="' + key + '" data-selid="' + esc(id) + '"' + (selHas(key, id) ? " checked" : "") + "></td>";
+}
+function selHead(key, allIds) {
+  const n = selIds(key).length, total = allIds.length;
+  return '<th class="selcol"><input type="checkbox" data-selall="' + key + '" data-ids="' + allIds.join(",") + '"' +
+    (total && n >= total ? " checked" : "") + ' title="Select or clear every row in this list"></th>';
+}
+function selToggleBtn(key, allowed) {
+  if (!allowed) return "";
+  return '<button class="btn' + (selOn(key) ? " btn-primary" : "") + '" data-act="sel-on" data-list="' + key + '">' +
+    ic("check") + (selOn(key) ? " Selecting" : " Select") + "</button>";
+}
+function bulkBar(key, allIds, opts) {
+  if (!selOn(key)) return "";
+  opts = opts || {};
+  const n = selIds(key).length, total = allIds.length;
+  return '<div class="bulkbar" data-bar="' + key + '" data-total="' + total + '">' +
+    '<span class="bulkcount" data-count>' + n + "<span>of " + total + " selected</span></span>" +
+    '<button class="btn btn-sm" data-act="sel-all" data-list="' + key + '" data-ids="' + allIds.join(",") + '">' +
+      (total && n >= total ? "Unselect all" : "Select all " + total) + "</button>" +
+    '<button class="btn btn-sm" data-act="sel-none" data-list="' + key + '">Clear</button>' +
+    '<span style="flex:1"></span>' +
+    (opts.edit ? '<button class="btn btn-sm" data-act="bulk-edit" data-list="' + key + '">' + ic("edit") + " Modify selected</button>" : "") +
+    (opts.del ? '<button class="btn btn-sm btn-danger" data-act="bulk-del" data-list="' + key + '">' + ic("trash") + " Delete selected</button>" : "") +
+    '<button class="btn btn-sm" data-act="sel-off" data-list="' + key + '">Done</button>' +
+  "</div>";
+}
+function selSyncBar(key) {
+  const bar = document.querySelector('.bulkbar[data-bar="' + key + '"]');
+  if (!bar) return;
+  const n = selIds(key).length;
+  const total = Number(bar.getAttribute("data-total")) || 0;
+  const c = bar.querySelector("[data-count]");
+  if (c) c.innerHTML = n + "<span>of " + total + " selected</span>";
+  const btn = bar.querySelector('[data-act="sel-all"]');
+  if (btn) btn.textContent = (total && n >= total) ? "Unselect all" : "Select all " + total;
+  const hdr = document.querySelector('input[data-selall="' + key + '"]');
+  if (hdr) hdr.checked = total > 0 && n >= total;
+}
+function selClickTarget(el) {
+  const key = el.getAttribute("data-sel");
+  if (key !== null) {
+    const id = el.getAttribute("data-selid") || "";
+    const ids = selIds(key);
+    const i = ids.indexOf(id);
+    if (el.checked && i < 0) ids.push(id);
+    if (!el.checked && i >= 0) ids.splice(i, 1);
+    const tr = el.closest ? el.closest("tr") : null;
+    if (tr) tr.classList.toggle("selrow", el.checked);
+    selSyncBar(key);
+    return true;
+  }
+  const allKey = el.getAttribute("data-selall");
+  if (allKey !== null) {
+    const ids = (el.getAttribute("data-ids") || "").split(",").filter(function (x) { return x; });
+    UI.selStore[allKey] = el.checked ? ids.slice() : [];
+    const boxes = document.querySelectorAll('input[data-sel="' + allKey + '"]');
+    Array.prototype.forEach.call(boxes, function (b) {
+      b.checked = el.checked;
+      const tr = b.closest ? b.closest("tr") : null;
+      if (tr) tr.classList.toggle("selrow", el.checked);
+    });
+    selSyncBar(allKey);
+    return true;
+  }
+  return false;
+}
+function bulkSetAll(key, ids, on) {
+  UI.selStore[key] = on ? ids.slice() : [];
+  const boxes = document.querySelectorAll('input[data-sel="' + key + '"]');
+  Array.prototype.forEach.call(boxes, function (b) {
+    b.checked = on && ids.indexOf(b.getAttribute("data-selid")) >= 0;
+    const tr = b.closest ? b.closest("tr") : null;
+    if (tr) tr.classList.toggle("selrow", b.checked);
+  });
+  selSyncBar(key);
+}
+function bulkDelete(key) {
+  const ids = selIds(key).slice();
+  if (!ids.length) { toast("Tick at least one row first.", "err"); return; }
+  if (key === "parts" || key === "moves") {
+    if (!canPartDelete()) { toast("Your role cannot delete " + (SEL_PLURALS[key] || "records") + ".", "err"); return; }
+  } else if (!can("del")) { toast("Your role cannot delete records.", "err"); return; }
+  let extra = "";
+  if (key === "machines") {
+    let f = 0, s = 0, l = 0, p = 0;
+    ids.forEach(function (id) {
+      f += DB.fuel.filter(function (x) { return x.machineId === id; }).length;
+      s += DB.services.filter(function (x) { return x.machineId === id; }).length;
+      l += DB.meterLogs.filter(function (x) { return x.machineId === id; }).length;
+      p += DB.pm.filter(function (x) { return x.machineId === id; }).length + DB.pmLog.filter(function (x) { return x.machineId === id; }).length;
+    });
+    extra = "\n\nAlso removed: " + f + " fuel entries, " + s + " work orders, " + l + " daily logs, " + p + " PM tasks and PM completions.";
+  }
+  if (!confirm("Delete " + ids.length + " " + selPlural(key, ids.length) + "?\n\nThis cannot be undone." + extra)) return;
+  let n = 0, skipped = 0;
+  if (key === "machines") {
+    n = removeMachinesByIds(ids).n;
+  } else if (key === "parts") {
+    ids.forEach(function (id) {
+      const p = partById(id);
+      if (!p) { skipped++; return; }
+      DB.parts = DB.parts.filter(function (x) { return x.id !== id; });
+      DB.moves = DB.moves.filter(function (mv) { return mv.partId !== id; });
+      n++;
+    });
+  } else if (key === "wo") {
+    ids.forEach(function (id) {
+      const s = DB.services.find(function (x) { return x.id === id; });
+      if (!s) { skipped++; return; }
+      (s.parts || []).forEach(function (pt) {
+        const part = partById(pt.partId);
+        if (part) partLocAdd(part, pt.site || (machineById(s.machineId) || {}).site || DB.settings.sites[0], pt.bin || "RETURN", pt.qty);
+      });
+      DB.moves = DB.moves.filter(function (mv) { return mv.serviceId !== id; });
+      DB.services = DB.services.filter(function (x) { return x.id !== id; });
+      n++;
+    });
+  } else if (key === "fuel") {
+    DB.fuel = DB.fuel.filter(function (x) { return ids.indexOf(x.id) < 0; });
+    n = ids.length;
+  } else if (key === "moves") {
+    const touched = {};
+    ids.forEach(function (id) {
+      const mv = DB.moves.find(function (x) { return x.id === id; });
+      if (!mv) { skipped++; return; }
+      const p = partById(mv.partId);
+      if (!p || !movementEditable(mv, p)) { skipped++; return; }
+      const firstLoc = partLocRows(p)[0] || {};
+      const site = (mv.site && mv.site !== "—") ? mv.site : (firstLoc.site || "");
+      const bin = (mv.bin && mv.bin !== "—") ? mv.bin : (firstLoc.bin || "");
+      if (!site || !bin) { skipped++; return; }
+      const qty = Number(mv.qty) || 0;
+      const delta = mv.type === "OUT" ? -qty : qty;
+      const here = sum(partLocRows(p).filter(function (l) { return l.site === site && l.bin === bin; }), function (l) { return l.qty; });
+      if (here - delta < -0.0001) { skipped++; return; }
+      partLocAdd(p, site, bin, -delta);
+      p.locs = partLocs(p).filter(function (l) { return Math.abs(l.qty) > 0.0001; });
+      partSync(p);
+      DB.moves = DB.moves.filter(function (x) { return x.id !== id; });
+      touched[p.id] = true;
+      n++;
+    });
+    Object.keys(touched).forEach(function (pid) { const p = partById(pid); if (p) partSync(p); });
+  }
+  audit("DELETE", key === "wo" ? "service" : key, "bulk", "Bulk deleted " + n + " " + selPlural(key, n) + (skipped ? " · " + skipped + " skipped" : ""));
+  selExit(key);
+  saveDB();
+  render();
+  toast(n + " " + selPlural(key, n) + " deleted" + (skipped ? " · " + skipped + " skipped" : ""), skipped && !n ? "err" : "ok");
+}
+function removeMachinesByIds(ids) {
+  const set = {};
+  ids.forEach(function (id) { set[id] = 1; });
+  const gone = DB.machines.filter(function (m) { return set[m.id]; });
+  const svcIds = {};
+  DB.services.forEach(function (s) { if (set[s.machineId]) svcIds[s.id] = 1; });
+  DB.services = DB.services.filter(function (s) { return !set[s.machineId]; });
+  DB.moves = DB.moves.filter(function (mv) { return !(mv.serviceId && svcIds[mv.serviceId]); });
+  DB.fuel = DB.fuel.filter(function (x) { return !set[x.machineId]; });
+  DB.meterLogs = DB.meterLogs.filter(function (x) { return !set[x.machineId]; });
+  DB.pm = DB.pm.filter(function (x) { return !set[x.machineId]; });
+  DB.pmLog = DB.pmLog.filter(function (x) { return !set[x.machineId]; });
+  DB.machines = DB.machines.filter(function (m) { return !set[m.id]; });
+  return { n: gone.length };
+}
+function bulkFields(key) {
+  if (key === "machines") return [
+    { id: "bSite", label: "Site location", type: "select", options: DB.settings.sites },
+    { id: "bDept", label: "Department", type: "select", options: DB.settings.departments },
+    { id: "bStatus", label: "Operating status", type: "select", options: STATUSES },
+    { id: "bCond", label: "Asset condition", type: "select", options: ASSET_CONDITIONS },
+    { id: "bCustodian", label: "Responsible person / custodian", type: "text" },
+    { id: "bOperator", label: "Primary operator", type: "text" }
+  ];
+  if (key === "parts") return [
+    { id: "bCat", label: "Category", type: "select", options: PART_CATEGORIES },
+    { id: "bMin", label: "Reorder point", type: "text", numeric: true },
+    { id: "bCost", label: "Standard unit cost", type: "text", numeric: true },
+    { id: "bUnit", label: "Unit of measure", type: "text" }
+  ];
+  if (key === "wo") return [
+    { id: "bStatus", label: "Work order status", type: "select", options: ["Open", "Completed"] },
+    { id: "bApproval", label: "Approval state", type: "select", options: APPROVAL_STATES },
+    { id: "bTech", label: "Technician / fitter", type: "text" }
+  ];
+  if (key === "fuel") return [
+    { id: "bStation", label: "Fuel station", type: "text" }
+  ];
+  return [];
+}
+function bulkEditModal(key) {
+  const ids = selIds(key).slice();
+  const label = SEL_LABELS[key] || "record";
+  if (!ids.length) { toast("Tick at least one row first.", "err"); return; }
+  if (key === "machines" && !can("masterWrite")) { toast("Your role cannot edit the asset register.", "err"); return; }
+  if (key === "parts" && !canPartEdit()) { toast("Your role cannot edit part numbers.", "err"); return; }
+  if (key === "wo" && !can("dataWrite")) { toast("Your role cannot edit work orders.", "err"); return; }
+  if (key === "fuel" && !can("dataWrite")) { toast("Your role cannot edit fuel entries.", "err"); return; }
+  const fields = bulkFields(key);
+  let body = '<div class="info-box" style="margin-bottom:12px">Applying to <b>' + ids.length + " " + selPlural(key, ids.length) + "</b>. " +
+    "Leave a field blank to keep the current value on every selected row.</div><div class=\"form-grid\">";
+  fields.forEach(function (fl) {
+    if (fl.type === "select") body += fsel(fl.id, fl.label, [["", "— keep current —"]].concat(fl.options.map(function (o) { return [o, o]; })), "");
+    else body += fld(fl.id, fl.label, "", "text", "Leave blank to keep the current value", fl.numeric ? ' inputmode="decimal"' : "");
+  });
+  body += "</div>";
+  openModal({
+    title: "Modify " + ids.length + " selected " + selPlural(key, ids.length), wide: true, body: body, saveLabel: "Apply to " + ids.length,
+    onSave: function () {
+      const ch = {};
+      fields.forEach(function (fl) { const v = val(fl.id); if (v !== "") ch[fl.id] = v; });
+      if (!Object.keys(ch).length) return "Choose a new value for at least one field.";
+      if (ch.bMin !== undefined && (isNaN(Number(ch.bMin)) || Number(ch.bMin) < 0)) return "Reorder point must be a number of zero or more.";
+      if (ch.bCost !== undefined && (isNaN(Number(ch.bCost)) || Number(ch.bCost) < 0)) return "Unit cost must be a number of zero or more.";
+      let n = 0;
+      ids.forEach(function (id) {
+        if (key === "machines") {
+          const m = machineById(id); if (!m) return;
+          const oldSite = m.site;
+          if (ch.bSite) { m.site = ch.bSite; if (!m.locationDetail || m.locationDetail === oldSite) m.locationDetail = ch.bSite; }
+          if (ch.bDept) m.dept = ch.bDept;
+          if (ch.bStatus) m.status = ch.bStatus;
+          if (ch.bCond) m.condition = ch.bCond;
+          if (ch.bCustodian) { m.custodian = ch.bCustodian; ensureOperator(ch.bCustodian); }
+          if (ch.bOperator) { m.operator = ch.bOperator; ensureOperator(ch.bOperator); }
+          m.updatedAt = nowISO();
+        } else if (key === "parts") {
+          const p = partById(id); if (!p) return;
+          if (ch.bCat) p.category = ch.bCat;
+          if (ch.bMin !== undefined) p.min = Number(ch.bMin) || 0;
+          if (ch.bCost !== undefined) p.unitCost = Number(ch.bCost) || 0;
+          if (ch.bUnit) p.unit = ch.bUnit;
+        } else if (key === "wo") {
+          const s = DB.services.find(function (x) { return x.id === id; }); if (!s) return;
+          if (ch.bStatus) s.status = ch.bStatus;
+          if (ch.bApproval) s.approval = ch.bApproval;
+          if (ch.bTech) s.technician = ch.bTech;
+        } else if (key === "fuel") {
+          const x = DB.fuel.find(function (y) { return y.id === id; }); if (!x) return;
+          if (ch.bStation) x.station = ch.bStation;
+        }
+        n++;
+      });
+      audit("UPDATE", key === "wo" ? "service" : key, "bulk", "Bulk edit applied to " + n + " " + selPlural(key, n) + ": " + Object.keys(ch).map(function (k) {
+        const f2 = fields.filter(function (x) { return x.id === k; })[0];
+        return (f2 ? f2.label : k) + " → " + ch[k];
+      }).join("; "));
+      selExit(key);
+      toast(n + " " + selPlural(key, n) + " updated", "ok");
+    }
+  });
+}
+
 function viewMachines() {
   const f = UI.filters;
   let list = DB.machines.slice();
@@ -2716,6 +3001,7 @@ function viewMachines() {
       '<button class="btn" data-act="export-machines">' + ic("download") + ' Export CSV</button>' +
       (can("masterWrite") ? '<button class="btn" data-act="import-machines-excel">' + ic("upload") + ' Excel import</button>' : "") +
       '<button class="btn" data-act="excel-template" data-kind="machines">Template</button>' +
+      selToggleBtn("machines", can("masterWrite") || can("del")) +
       (can("masterWrite") ? '<button class="btn btn-primary" data-act="add-machine">' + ic("plus") + " Add machine</button>" : "")) +
     '<div class="filter-bar" style="border-bottom:1px solid var(--line)">' +
       '<input class="inp" id="machQ" data-f="q" placeholder="Search code, type, serial, operator" value="' + esc(f.q || "") + '" style="min-width:250px">' +
@@ -2728,11 +3014,13 @@ function viewMachines() {
       }).join("") + "</select>" +
       '<span style="flex:1"></span><span class="small muted">' + num(total) + " matching</span></div>" +
     '<div class="panel" style="border-top:0;border-radius:0 0 var(--r) var(--r)">' +
-      '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:8%"><col style="width:18%"><col style="width:8%"><col style="width:12%"><col style="width:12%"><col style="width:11%"><col style="width:5%"><col style="width:10%"><col style="width:4%"><col style="width:12%"></colgroup>' +
-      '<thead><tr><th>Code</th><th>Machine</th><th>Type</th><th>Site</th><th>Status</th><th class="num">Latest meter</th><th class="num">Std</th><th>PM status</th><th class="num">WO</th><th class="num">Action</th></tr></thead><tbody>' +
+      bulkBar("machines", list.map(function (m) { return m.id; }), { edit: can("masterWrite"), del: can("del") }) +
+      '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:8%"><col style="width:15%"><col style="width:8%"><col style="width:11%"><col style="width:12%"><col style="width:11%"><col style="width:5%"><col style="width:10%"><col style="width:4%"><col style="width:11%"></colgroup>' +
+      '<thead><tr>' + selHead("machines", list.map(function (m) { return m.id; })) + '<th>Code</th><th>Machine</th><th>Type</th><th>Site</th><th>Status</th><th class="num">Latest meter</th><th class="num">Std</th><th>PM status</th><th class="num">WO</th><th class="num">Action</th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (m) {
         const st = worstPm(m);
-        return '<tr class="row-link" data-machine="' + m.id + '">' +
+        return '<tr class="row-link' + (selHas("machines", m.id) ? " selrow" : "") + '" data-machine="' + m.id + '">' +
+          selCell("machines", m.id) +
           '<td class="cell-code">' + esc(m.code) + "</td>" +
           '<td><div class="cell-main trunc">' + esc(m.type) + " " + esc(m.model) + '</div><div class="cell-sub trunc">' + esc(m.make) + " · " + esc(m.serial) + "</div></td>" +
           '<td class="small trunc">' + esc(m.category) + "</td>" +
@@ -2743,7 +3031,7 @@ function viewMachines() {
           '<td><span class="tag ' + (st.state === "overdue" ? "bad" : (st.state === "soon" ? "warn" : (st.state === "none" ? "" : "ok"))) + '">' + esc(st.label) + "</span></td>" +
           '<td class="num">' + openWoCount(m.id) + "</td>" +
           '<td class="actcell"><button class="btn btn-sm" data-act="machine-report" data-id="' + m.id + '">' + ic("download") + " Report</button></td></tr>";
-      }).join("") : '<tr><td colspan="10" class="tbl-empty">No machine matches those filters.</td></tr>') +
+      }).join("") : '<tr><td colspan="11" class="tbl-empty">No machine matches those filters.</td></tr>') +
       "</tbody></table></div>" + pager(total, page, size) + "</div>";
 }
 
@@ -3049,7 +3337,8 @@ function viewFuel() {
 
   return pageHead("Fuel log", "Every litre issued, by machine and meter reading. Consumption is the litres between refuels divided by the meter movement.",
       '<button class="btn" data-act="export-fuel">' + ic("download") + ' Export CSV</button>' +
-      '<button class="btn btn-primary" data-act="fleet-fuel-report">' + ic("print") + " Fuel report</button>") +
+      '<button class="btn btn-primary" data-act="fleet-fuel-report">' + ic("print") + " Fuel report</button>" +
+      selToggleBtn("fuel", can("dataWrite") || can("del"))) +
     '<div class="kpi-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
       '<div class="kpi"><div class="kpi-label">Litres, ' + days + " days</div><div class=\"kpi-value\">" + num(litres) + '</div><div class="kpi-note">' + num(rows.length) + " entries</div></div>" +
       '<div class="kpi"><div class="kpi-label">Fuel cost</div><div class="kpi-value">' + num(cost) + '</div><div class="kpi-note">' + money(cost / Math.max(1, days) * 30) + " per month</div></div>" +
@@ -3059,15 +3348,16 @@ function viewFuel() {
       '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel spend by month</div><span style="flex:1"></span>' +
         '<select class="sel" data-f="days">' + opt(30, days) + opt(90, days) + opt(365, days) + "</select></div>" +
         '<div class="panel-body">' + svgBar(series, { height: 170, label: "Fuel spend" }) + "</div></div>" +
-      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + expenses(rows.length, days) + "</span></div></div>" +
-        '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:11%"><col style="width:11%"><col style="width:20%"><col style="width:10%"><col style="width:11%"><col style="width:11%"><col style="width:14%"><col style="width:12%"></colgroup>' +
-        '<thead><tr><th>Date</th><th>Machine</th><th>Type / model</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th></tr></thead><tbody>' +
+      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + expenses(rows.length, days) + "</span></div><span style=\"flex:1\"></span></div>" +
+        bulkBar("fuel", rows.slice(0, 60).map(function (x) { return x.id; }), { edit: can("dataWrite"), del: can("del") }) +
+        '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:11%"><col style="width:11%"><col style="width:18%"><col style="width:10%"><col style="width:11%"><col style="width:11%"><col style="width:14%"><col style="width:12%"></colgroup>' +
+        '<thead><tr>' + selHead("fuel", rows.slice(0, 60).map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Type / model</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th></tr></thead><tbody>' +
         (rows.length ? rows.slice(0, 60).map(function (x) {
           const m = machineById(x.machineId) || {};
-          return '<tr class="row-link" data-machine="' + x.machineId + '"><td class="small">' + esc(x.date) + '</td><td class="cell-code">' + esc(m.code || "—") + "</td>" +
+          return '<tr class="row-link' + (selHas("fuel", x.id) ? " selrow" : "") + '" data-machine="' + x.machineId + '">' + selCell("fuel", x.id) + '<td class="small">' + esc(x.date) + '</td><td class="cell-code">' + esc(m.code || "—") + "</td>" +
             '<td class="small trunc">' + esc(m.type || "") + " " + esc(m.model || "") + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
             '<td class="num">' + meterFmt(x.meter) + '</td><td class="small trunc">' + esc(x.station) + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
-        }).join("") : '<tr><td colspan="8" class="tbl-empty">No fuel entries in this period.</td></tr>') +
+        }).join("") : '<tr><td colspan="9" class="tbl-empty">No fuel entries in this period.</td></tr>') +
         "</tbody></table></div>" + (rows.length > 60 ? '<div class="panel-foot">Showing the newest 60 of ' + num(rows.length) + " entries. Export CSV for the full ledger.</div>" : "") + "</div>" +
     "</div><div class=\"dash-col\">" +
       '<div class="panel"><div class="panel-head"><div class="panel-title">Consumption alarms <span class="sub">investigate first</span></div></div>' +
@@ -3126,6 +3416,7 @@ function viewParts() {
       (can("masterWrite") ? '<button class="btn" data-act="import-parts-excel">' + ic("upload") + ' Excel import</button>' : "") +
       '<button class="btn" data-act="excel-template" data-kind="parts">Template</button>' +
       (canPartEdit() ? '<button class="btn" data-act="add-part">' + ic("plus") + " Add part</button>" : "") +
+      selToggleBtn("parts", canPartEdit() || canPartDelete()) +
       (can("dataWrite") ? '<button class="btn btn-primary" data-act="receive-stock">' + ic("upload") + " Receive stock</button>" : "")) +
     '<div class="g-4" style="margin-bottom:14px">' +
       miniStat("Stock value", money(value), "at latest receipt cost") +
@@ -3138,12 +3429,13 @@ function viewParts() {
       '<select class="sel" data-f="cat"><option value="">All categories</option>' + catOpts + "</select>" +
       '<label class="small" style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" data-f="low"' + (f.low ? " checked" : "") + "> Reorder only</label>" +
       '<span style="flex:1"></span><span class="small muted">' + num(list.length) + " lines</span></div>" +
-      '<div class="table-wrap hide-sm"><table class="tbl"><colgroup><col style="width:12%"><col style="width:33%"><col style="width:10%"><col style="width:7%"><col style="width:7%"><col style="width:11%"><col style="width:20%"></colgroup>' +
-      '<thead><tr><th>Part no.</th><th>Description</th><th>Category</th><th class="num">On hand</th><th class="num">Reorder</th><th class="num">Value</th><th class="num">Actions</th></tr></thead><tbody>' +
+      bulkBar("parts", list.map(function (p) { return p.id; }), { edit: canPartEdit(), del: canPartDelete() }) +
+      '<div class="table-wrap hide-sm"><table class="tbl"><colgroup><col style="width:2%"><col style="width:12%"><col style="width:31%"><col style="width:10%"><col style="width:7%"><col style="width:7%"><col style="width:11%"><col style="width:20%"></colgroup>' +
+      '<thead><tr>' + selHead("parts", list.map(function (p) { return p.id; })) + '<th>Part no.</th><th>Description</th><th>Category</th><th class="num">On hand</th><th class="num">Reorder</th><th class="num">Value</th><th class="num">Actions</th></tr></thead><tbody>' +
       (list.length ? list.map(function (p) {
         const st = stockState(p);
         const here = site ? sum(partLocRows(p).filter(function (l) { return l.site === site; }), function (l) { return l.qty; }) : p.stock;
-        return '<tr><td><a class="cell-code link" data-act="part-detail" data-id="' + p.id + '">' + esc(p.partNo) + "</a></td>" +
+        return '<tr' + (selHas("parts", p.id) ? ' class="selrow"' : "") + '>' + selCell("parts", p.id) + '<td><a class="cell-code link" data-act="part-detail" data-id="' + p.id + '">' + esc(p.partNo) + "</a></td>" +
           '<td><div class="cell-main trunc">' + esc(p.name) + "</div></td>" +
           '<td class="small trunc">' + esc(p.category) + "</td>" +
           '<td class="num"><span class="' + (st.state === "ok" ? "" : "tag " + (st.state === "out" ? "bad" : "warn")) + '" title="' + (site ? "Held at " + esc(site) + " · total " + num(p.stock) : "Held across all sites") + '">' + num(here) + "</span></td>" +
@@ -3152,7 +3444,7 @@ function viewParts() {
           (canPartDelete() ? '<button class="btn btn-sm btn-danger" data-act="delete-part" data-id="' + p.id + '">Del</button>' : "") +
           (can("dataWrite") ? '<button class="btn btn-sm" data-act="issue-part" data-id="' + p.id + '">Issue</button>' : "") +
           (can("dataWrite") ? '<button class="btn btn-sm" data-act="receive-part" data-id="' + p.id + '" title="Receive into a site store">In</button>' : "") + "</td></tr>";
-      }).join("") : '<tr><td colspan="7" class="tbl-empty">No part matches those filters.</td></tr>') + "</tbody></table></div>" +
+      }).join("") : '<tr><td colspan="8" class="tbl-empty">No part matches those filters.</td></tr>') + "</tbody></table></div>" +
       '<div class="part-cards">' + (list.length ? list.map(function (p) {
         const st = stockState(p);
         return '<div class="pcard"><div class="pcard-top"><a class="cell-code link" data-act="part-detail" data-id="' + p.id + '">' + esc(p.partNo) + "</a>" +
@@ -3165,13 +3457,15 @@ function viewParts() {
           (can("dataWrite") ? '<button class="btn btn-sm" data-act="receive-part" data-id="' + p.id + '">In</button>' : "") + "</div></div>";
       }).join("") : '<div class="pcard"><span class="muted small">No part matches those filters.</span></div>') + "</div></div>" +
 
-    '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Recent stock movements</div><span style="flex:1"></span><span class="tiny muted">issues and receipts, newest first</span></div>' +
+    '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Recent stock movements</div><span style="flex:1"></span><span class="tiny muted">issues and receipts, newest first</span>' +
+      selToggleBtn("moves", canPartDelete()) + "</div>" +
+      bulkBar("moves", recent.filter(function (mv) { return movementEditable(mv, partById(mv.partId) || {}); }).map(function (mv) { return mv.id; }), { del: canPartDelete() }) +
       '<div class="table-wrap"><table class="tbl">' +
-      '<thead><tr><th>Date</th><th>Type</th><th>Part no.</th><th>Description</th><th class="num">Qty</th><th>Machine</th><th>Vendor</th><th>Reference</th><th></th></tr></thead><tbody>' +
+      '<thead><tr>' + selHead("moves", recent.filter(function (mv) { return movementEditable(mv, partById(mv.partId) || {}); }).map(function (mv) { return mv.id; })) + '<th>Date</th><th>Type</th><th>Part no.</th><th>Description</th><th class="num">Qty</th><th>Machine</th><th>Vendor</th><th>Reference</th><th></th></tr></thead><tbody>' +
       recent.map(function (mv) {
         const p = partById(mv.partId) || {};
         const m = machineById(mv.machineId) || {};
-        return '<tr><td class="mono" style="white-space:nowrap">' + esc(mv.date) + '</td><td><span class="tag ' + (mv.type === "IN" ? "ok" : "") + '">' + mv.type + "</span></td>" +
+        return '<tr' + (selHas("moves", mv.id) ? ' class="selrow"' : "") + '>' + selCell("moves", mv.id) + '<td class="mono" style="white-space:nowrap">' + esc(mv.date) + '</td><td><span class="tag ' + (mv.type === "IN" ? "ok" : "") + '">' + mv.type + "</span></td>" +
           '<td class="cell-code">' + (p.id ? '<a class="link" data-act="part-detail" data-id="' + p.id + '">' + esc(p.partNo || "—") + "</a>" : "—") + '</td><td class="small soft">' + esc(p.name || "") + "</td>" +
           '<td class="num">' + num(mv.qty) + "</td>" +
           '<td class="small">' + (m.code ? '<a data-machine="' + m.id + '" style="cursor:pointer;color:var(--amber-2)">' + esc(m.code) + '</a><div class="cell-sub soft">' + esc(m.name || "") + "</div>" : "—") + "</td>" +
@@ -3289,7 +3583,8 @@ function viewServices() {
 
   return pageHead("Work orders", "Every repair, service and inspection stays attached to one machine, one technician and one cost.",
       '<button class="btn" data-act="export-services">' + ic("download") + ' Export CSV</button>' +
-      (can("dataWrite") ? '<button class="btn btn-primary" data-act="add-service">' + ic("plus") + " New work order</button>" : "")) +
+      (can("dataWrite") ? '<button class="btn btn-primary" data-act="add-service">' + ic("plus") + " New work order</button>" : "") +
+      selToggleBtn("wo", can("dataWrite") || can("del"))) +
     '<div class="g-4" style="margin-bottom:14px">' +
       miniStat("Open work orders", String(open), "awaiting completion", open ? "warn" : "ok") +
       miniStat("Cost, 30 days", money(monthCost), "parts + labour + external") +
@@ -3301,13 +3596,14 @@ function viewServices() {
       '<select class="sel" data-f="type"><option value="">All types</option>' + opt("Preventive", f.type) + opt("Breakdown", f.type) + opt("Repair", f.type) + opt("Inspection", f.type) + "</select>" +
       '<select class="sel" data-f="approval"><option value="">All approvals</option>' + APPROVAL_STATES.map(function (a) { return opt(a, f.approval); }).join("") + "</select>" +
       '<span style="flex:1"></span><span class="small muted">' + num(list.length) + " orders</span></div>" +
-      '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:8%"><col style="width:9%"><col style="width:12%"><col style="width:8%"><col style="width:16%"><col style="width:11%"><col style="width:9%"><col style="width:8%"><col style="width:7%"><col style="width:12%"></colgroup>' +
-      '<thead><tr><th>Date</th><th>Work order</th><th>Machine</th><th>Type</th><th>Description</th><th>Tech / vendor</th><th>Approval</th><th class="num">Cost</th><th class="num">Downtime</th><th></th></tr></thead><tbody>' +
+      bulkBar("wo", list.slice(0, 80).map(function (s) { return s.id; }), { edit: can("dataWrite"), del: can("del") }) +
+      '<div class="table-wrap"><table class="tbl tight"><colgroup><col style="width:2%"><col style="width:7%"><col style="width:9%"><col style="width:11%"><col style="width:7%"><col style="width:15%"><col style="width:10%"><col style="width:8%"><col style="width:8%"><col style="width:7%"><col style="width:11%"></colgroup>' +
+      '<thead><tr>' + selHead("wo", list.slice(0, 80).map(function (s) { return s.id; })) + '<th>Date</th><th>Work order</th><th>Machine</th><th>Type</th><th>Description</th><th>Tech / vendor</th><th>Approval</th><th class="num">Cost</th><th class="num">Downtime</th><th></th></tr></thead><tbody>' +
       (list.length ? list.slice(0, 80).map(function (s) {
         const m = machineById(s.machineId) || {};
         const pt = sum(s.parts || [], function (p) { return p.qty * p.unitCost; });
         const total = pt + (s.laborCost || 0) + (s.externalCost || 0);
-        return '<tr><td class="small">' + esc(s.date) + '</td><td class="cell-code">' + esc(s.wo) + '</td>' +
+        return '<tr' + (selHas("wo", s.id) ? ' class="selrow"' : "") + '>' + selCell("wo", s.id) + '<td class="small">' + esc(s.date) + '</td><td class="cell-code">' + esc(s.wo) + '</td>' +
           '<td><a data-machine="' + s.machineId + '" style="cursor:pointer;display:block"><span class="cell-code">' + esc(m.code || "—") + '</span><span class="cell-sub trunc" style="display:block">' + esc(m.name || ((m.type || "") + " " + (m.model || "")).trim() || "—") + "</span></a></td>" +
           '<td><span class="tag ' + (s.type === "Breakdown" ? "bad" : (s.type === "Preventive" ? "ok" : "")) + '">' + esc(s.type) + "</span></td>" +
           '<td class="small trunc">' + esc(s.description) + '</td><td class="small trunc"><div>' + esc(s.technician) + '</div><div class="cell-sub trunc">' + esc(s.vendorName || "Internal") + "</div></td>" +
@@ -3316,7 +3612,7 @@ function viewServices() {
           '<td class="actcell">' + (s.approval === "Pending" && can("masterWrite")
             ? '<button class="btn btn-sm btn-primary" data-act="approve-service" data-id="' + s.id + '">Approve</button>'
             : '<button class="btn btn-sm" data-service="' + s.id + '">' + (s.status === "Open" ? "Complete" : "View") + "</button>") + "</td></tr>";
-      }).join("") : '<tr><td colspan="10" class="tbl-empty">No work order matches those filters.</td></tr>') + "</tbody></table></div></div>" + serviceVendorPanel();
+      }).join("") : '<tr><td colspan="11" class="tbl-empty">No work order matches those filters.</td></tr>') + "</tbody></table></div></div>" + serviceVendorPanel();
 }
 
 /* ============================ 21. VIEW: PM BOARD ============================ */
@@ -7181,6 +7477,24 @@ function handleAction(act, el, id) {
     case "approve-service": decideService(id, "Approved"); return;
     case "reject-service": decideService(id, "Rejected"); return;
     case "delete-service": deleteService(id); return;
+    case "sel-on": {
+      const sk = el.getAttribute("data-list") || "";
+      UI.selMode = UI.selMode === sk ? "" : sk;
+      if (!UI.selMode) selClear(sk);
+      rerenderView();
+      return;
+    }
+    case "sel-off": selExit(el.getAttribute("data-list") || ""); rerenderView(); return;
+    case "sel-none": selClear(el.getAttribute("data-list") || ""); rerenderView(); return;
+    case "sel-all": {
+      const sk2 = el.getAttribute("data-list") || "";
+      const ids2 = (el.getAttribute("data-ids") || "").split(",").filter(function (x) { return x; });
+      const allOn = ids2.length > 0 && selIds(sk2).length >= ids2.length;
+      bulkSetAll(sk2, ids2, !allOn);
+      return;
+    }
+    case "bulk-del": bulkDelete(el.getAttribute("data-list") || ""); return;
+    case "bulk-edit": bulkEditModal(el.getAttribute("data-list") || ""); return;
     case "add-pm": pmTaskModal(id); return;
     case "pm-done": pmDoneModal(id); return;
     case "apply-pm": if (requirePerm("masterWrite")) { applyPmTemplates(); render(); } return;
@@ -7413,6 +7727,10 @@ function wireEvents() {
   document.addEventListener("click", function (e) {
     const t = e.target;
     if (!t || !t.closest) return;
+    if (t.tagName === "INPUT" && (t.getAttribute("data-sel") !== null || t.getAttribute("data-selall") !== null)) {
+      selClickTarget(t);
+      return;
+    }
     const actEl = t.closest("[data-act]");
     if (actEl) {
       e.preventDefault();
