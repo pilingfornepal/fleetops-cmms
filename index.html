@@ -145,12 +145,18 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .mini-value.ok{color:var(--ok)}.mini-value.warn{color:var(--warn)}.mini-value.bad{color:var(--bad)}
 
 /* ============================ TABLE ============================ */
-.table-wrap{overflow-x:auto}
-.tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
-.tbl thead th{position:sticky;top:0;background:#FAFBFA;border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;
-  font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tbl{width:100%;min-width:100%;border-collapse:collapse;table-layout:auto;font-size:13px}
+.tbl thead th{position:sticky;top:0;background:#FAFBFA;border-bottom:1px solid var(--line);padding:8px 7px;text-align:left;
+  font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:normal;line-height:1.3;
+  vertical-align:bottom}
 .tbl thead th.num{text-align:right}
-.tbl tbody td{border-bottom:1px solid var(--line-2);padding:9px 10px;vertical-align:middle}
+.tbl tbody td{border-bottom:1px solid var(--line-2);padding:9px 7px;vertical-align:middle;overflow-wrap:break-word;word-break:normal}
+.tbl .num{white-space:nowrap}
+.tbl td.soft,.tbl th.soft{white-space:normal;overflow-wrap:break-word}
+.tbl td.trunc,.tbl .trunc{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
+.tbl .cell-code,.tbl .num{white-space:nowrap}
+.tbl col{width:auto !important}
 .tbl tbody tr.grp td{border-top:1px solid var(--line)}
 .tbl tbody tr:hover{background:#FBFAF6}
 .tbl tbody tr:last-child td{border-bottom:0}
@@ -273,7 +279,7 @@ body{zoom:var(--ui-scale,1)}
 .modal-back{position:fixed;inset:0;z-index:95;background:rgba(18,23,27,.46);backdrop-filter:blur(2px);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto}
 .modal{width:100%;max-width:540px;background:#fff;border-radius:var(--r);box-shadow:var(--sh);animation:pop .16s ease-out;max-height:calc((100vh / var(--ui-scale,1)) - 90px);display:flex;flex-direction:column}
 .modal-body{flex:1 1 auto;min-height:0}
-.modal.wide{max-width:800px}
+.modal.wide{max-width:980px}
 @keyframes pop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 .modal-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
 .modal-title{font-family:var(--f-display);font-size:19px;font-weight:600}
@@ -3160,17 +3166,17 @@ function viewParts() {
       }).join("") : '<div class="pcard"><span class="muted small">No part matches those filters.</span></div>') + "</div></div>" +
 
     '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Recent stock movements</div><span style="flex:1"></span><span class="tiny muted">issues and receipts, newest first</span></div>' +
-      '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:9%"><col style="width:6%"><col style="width:11%"><col style="width:20%"><col style="width:5%"><col style="width:13%"><col style="width:13%"><col style="width:11%"><col style="width:12%"></colgroup>' +
+      '<div class="table-wrap"><table class="tbl">' +
       '<thead><tr><th>Date</th><th>Type</th><th>Part no.</th><th>Description</th><th class="num">Qty</th><th>Machine</th><th>Vendor</th><th>Reference</th><th></th></tr></thead><tbody>' +
       recent.map(function (mv) {
         const p = partById(mv.partId) || {};
         const m = machineById(mv.machineId) || {};
-        return "<tr><td>" + esc(mv.date) + '</td><td><span class="tag ' + (mv.type === "IN" ? "ok" : "") + '">' + mv.type + "</span></td>" +
-          '<td class="cell-code">' + (p.id ? '<a class="link" data-act="part-detail" data-id="' + p.id + '">' + esc(p.partNo || "—") + "</a>" : "—") + '</td><td class="small trunc">' + esc(p.name || "") + "</td>" +
+        return '<tr><td class="mono" style="white-space:nowrap">' + esc(mv.date) + '</td><td><span class="tag ' + (mv.type === "IN" ? "ok" : "") + '">' + mv.type + "</span></td>" +
+          '<td class="cell-code">' + (p.id ? '<a class="link" data-act="part-detail" data-id="' + p.id + '">' + esc(p.partNo || "—") + "</a>" : "—") + '</td><td class="small soft">' + esc(p.name || "") + "</td>" +
           '<td class="num">' + num(mv.qty) + "</td>" +
-          '<td class="small">' + (m.code ? '<a data-machine="' + m.id + '" style="cursor:pointer;color:var(--amber-2)">' + esc(m.code) + '</a><div class="cell-sub trunc">' + esc(m.name || "") + "</div>" : "—") + "</td>" +
-          '<td class="small trunc">' + esc(mv.vendor || "—") + "</td>" +
-          '<td class="small mono trunc">' + esc(mv.ref || "") + "</td>" +
+          '<td class="small">' + (m.code ? '<a data-machine="' + m.id + '" style="cursor:pointer;color:var(--amber-2)">' + esc(m.code) + '</a><div class="cell-sub soft">' + esc(m.name || "") + "</div>" : "—") + "</td>" +
+          '<td class="small soft" title="' + esc(mv.vendor || "") + '">' + esc(mv.vendor || "—") + "</td>" +
+          '<td class="small mono soft" title="' + esc(mv.ref || "") + '">' + esc(mv.ref || "") + "</td>" +
           '<td class="actcell" style="white-space:nowrap;text-align:right">' +
           (can("dataWrite") && movementEditable(mv, p) ? '<button class="btn btn-sm" data-act="edit-move" data-id="' + mv.id + '">Edit</button> ' : "") +
           (canPartDelete() && movementEditable(mv, p) ? '<button class="btn btn-sm btn-danger" data-act="delete-move" data-id="' + mv.id + '">Delete</button>' : "") +
@@ -3199,17 +3205,17 @@ function partDetail(id) {
       '<div><span class="tag ' + (st.state === "out" ? "bad" : st.state === "low" ? "warn" : "ok") + '">' + st.label + "</span></div></div></div>" +
     '<div class="kv" style="margin-bottom:12px">' + kv("Reorder point", num(p.min)) + kv("Maximum level", num(p.max)) + kv("Standard unit cost", money(p.unitCost)) + kv("Stock value", money(partValue(p))) + kv("Locations", num(rows.length)) + kv("Movement lines", num(DB.moves.filter(function (mv) { return mv.partId === id; }).length)) + "</div>" +
     '<div class="panel-head" style="padding:0 0 6px;border:0"><div class="panel-title" style="font-size:14px">Suppliers on record <span class="sub">built from the stock receipts of this part</span></div></div>' +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:26%"><col style="width:24%"><col style="width:12%"><col style="width:14%"><col style="width:12%"><col style="width:12%"></colgroup>' +
+    '<div class="table-wrap"><table class="tbl">' +
       '<thead><tr><th>Supplier</th><th>Contact</th><th class="num">Receipts</th><th class="num">Qty received</th><th class="num">Last price</th><th>Last received</th></tr></thead><tbody>' +
       (sup.length ? sup.map(function (s) {
         const v = vendors().filter(function (x) { return (s.vendorId && x.id === s.vendorId) || x.name === s.name; })[0] || {};
         return "<tr><td>" + esc(s.name) + (v.status ? ' <span class="tag ' + (v.status === "Approved" ? "ok" : v.status === "Suspended" ? "bad" : "warn") + '">' + esc(v.status) + "</span>" : "") +
-          '</td><td class="small trunc">' + esc(v.contact || v.phone || "—") + '</td><td class="num">' + s.count +
+          '</td><td class="small soft" title="' + esc(v.contact || v.phone || "") + '">' + esc(v.contact || v.phone || "—") + '</td><td class="num">' + s.count +
           '</td><td class="num">' + num(s.qty) + '</td><td class="num">' + (s.lastPrice ? money(s.lastPrice) : "—") + '</td><td class="small">' + esc(s.lastDate || "—") + "</td></tr>";
       }).join("") : '<tr><td colspan="6" class="tbl-empty">No supplier is recorded on a receipt yet. Both the supplier name and its contact details are captured on Receive stock.</td></tr>') +
       "</tbody></table></div>" +
     '<div class="panel-head" style="padding:0 0 6px;border:0"><div class="panel-title" style="font-size:14px">Holding locations</div><span style="flex:1"></span><span class="tiny muted">' + rows.length + " site" + (rows.length === 1 ? "" : "s") + "</span></div>" +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:24%"><col style="width:24%"><col style="width:9%"><col style="width:16%"><col style="width:18%"><col style="width:9%"></colgroup>' +
+    '<div class="table-wrap"><table class="tbl">' +
       '<thead><tr><th>Site store</th><th>Rack / bin / container</th><th class="num">Quantity</th><th class="num">Last receipt cost</th><th class="num">Value</th><th class="num">Share</th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (l) {
         const lc = partLocCost(p, l.site, l.bin);
@@ -3219,15 +3225,15 @@ function partDetail(id) {
       (rows.length ? '<tr><td colspan="2" style="font-weight:600">Total on hand</td><td class="num" style="font-weight:600">' + num(p.stock) + '</td><td class="num small muted">standard ' + money(p.unitCost) + '</td><td class="num" style="font-weight:600">' + num(partValue(p)) + "</td><td></td></tr>" : "") +
       "</tbody></table></div>" +
     '<div class="panel-head" style="padding:14px 0 6px;border:0"><div class="panel-title" style="font-size:14px">Movement records <span class="sub">every receipt keeps its own unit cost</span></div></div>' +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:9%"><col style="width:5%"><col style="width:4%"><col style="width:8%"><col style="width:11%"><col style="width:10%"><col style="width:11%"><col style="width:9%"><col style="width:8%"><col style="width:25%"></colgroup>' +
+    '<div class="table-wrap"><table class="tbl">' +
       '<thead><tr><th>Date</th><th>Type</th><th class="num">Qty</th><th class="num">Unit cost</th><th>Site</th><th>Rack / bin</th><th>Vendor</th><th>Reference</th><th>Machine</th><th></th></tr></thead><tbody>' +
       (moves.length ? moves.map(function (mv) {
         const m = machineById(mv.machineId) || {};
         const canEdit = can("dataWrite") && movementEditable(mv, p);
         const canDelete = canPartDelete() && movementEditable(mv, p);
         return "<tr><td>" + esc(mv.date) + '</td><td><span class="tag ' + (mv.type === "IN" ? "ok" : "") + '">' + mv.type + '</span></td><td class="num">' + num(mv.qty) +
-          '</td><td class="num">' + (Number(mv.unitCost) ? money(mv.unitCost) : "—") + '</td><td class="small">' + esc(mv.site || "—") + '</td><td class="small mono">' + esc(mv.bin || "—") + '</td><td class="small trunc">' + esc(mv.vendor || "—") +
-          '</td><td class="small trunc">' + esc(mv.ref || "") + '</td><td class="small">' + esc(m.code || "—") + "</td>" +
+          '</td><td class="num">' + (Number(mv.unitCost) ? money(mv.unitCost) : "—") + '</td><td class="small soft" title="' + esc(mv.site || "") + '">' + esc(mv.site || "—") + '</td><td class="small mono">' + esc(mv.bin || "—") + '</td><td class="small soft" title="' + esc(mv.vendor || "") + '">' + esc(mv.vendor || "—") +
+          '</td><td class="small soft" title="' + esc(mv.ref || "") + '">' + esc(mv.ref || "—") + '</td><td class="small mono" style="white-space:nowrap">' + esc(m.code || "—") + "</td>" +
           '<td class="actcell" style="white-space:nowrap;text-align:right">' +
           (canEdit ? '<button class="btn btn-sm" data-act="edit-move" data-id="' + mv.id + '" data-return="part">Edit</button>' : "") +
           (canDelete ? ' <button class="btn btn-sm btn-danger" data-act="delete-move" data-id="' + mv.id + '" data-return="part">Delete</button>' : "") +
@@ -3879,6 +3885,17 @@ function viewHTML() {
     default: return viewDashboard();
   }
 }
+function tidyTableCells(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  const cells = scope.querySelectorAll("td");
+  for (let i = 0; i < cells.length; i++) {
+    const td = cells[i];
+    if (!td.textContent) continue;
+    const txt = td.textContent.trim();
+    if (txt.length === 10 && /^\d{4}-\d{2}-\d{2}$/.test(txt)) td.style.whiteSpace = "nowrap";
+    else if (/^(—|Rs\..*|\d[\d,.\s]*[a-zA-Z%]{0,3})$/.test(txt) && txt.length <= 18) td.style.whiteSpace = "nowrap";
+  }
+}
 function render() {
   const app = document.getElementById("app");
   if (!app) return;
@@ -3888,12 +3905,12 @@ function render() {
   if (!viewAllowed(UI.view)) UI.view = firstAllowedView();
   app.innerHTML = shellHTML(u);
   const v = document.getElementById("view");
-  if (v) v.innerHTML = viewHTML();
+  if (v) { v.innerHTML = viewHTML(); tidyTableCells(v); }
   if (UI.view === "reports") bindReportSearch();
 }
 function rerenderView() {
   const v = document.getElementById("view");
-  if (v) v.innerHTML = viewHTML();
+  if (v) { v.innerHTML = viewHTML(); tidyTableCells(v); }
 }
 function navigate(view, params) {
   if (!viewAllowed(view)) { toast("Your role does not have access to that section.", "err"); return; }
@@ -3925,6 +3942,7 @@ function openModal(cfg) {
     '<div class="modal-foot">' + (cfg.hideSave ? '<button class="btn" data-close="1">Close</button>' : '<button class="btn" data-close="1">Cancel</button><button class="btn btn-primary" id="modalSave">' + (cfg.saveLabel || "Save") + "</button>") + "</div></div>";
   document.body.appendChild(back);
   document.body.style.overflow = "hidden";
+  tidyTableCells(back);
   back.addEventListener("mousedown", function (e) { if (e.target === back) closeModal(); });
   const closeBtns = back.querySelectorAll("[data-close]");
   Array.prototype.forEach.call(closeBtns, function (b) { b.addEventListener("click", closeModal); });
