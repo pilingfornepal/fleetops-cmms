@@ -202,6 +202,8 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .bulkbar .bulkcount span{font-family:var(--f-body);font-weight:400;color:var(--muted);margin-left:4px}
 .bulkbar .btn{height:29px}
 .bulkhint{font-size:11px;color:var(--muted);padding:7px 12px;border-bottom:1px solid var(--line-2);background:#FCFAF4}
+.bulkbar[data-empty="1"]{display:none}
+.bulkbar .js-mod[hidden]{display:none}
 
 /* ============================ PILLS / TAGS ============================ */
 .pill{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:2px;font-size:10.5px;font-weight:600;
@@ -2716,38 +2718,49 @@ function selHead(key, allIds) {
   return '<th class="selcol"><input type="checkbox" data-selall="' + key + '" data-ids="' + allIds.join(",") + '"' +
     (total && n >= total ? " checked" : "") + ' title="Select or clear every row in this list"></th>';
 }
-function selToggleBtn(key, allowed) {
-  if (!allowed) return "";
-  return '<button class="btn' + (selOn(key) ? " btn-primary" : "") + '" data-act="sel-on" data-list="' + key + '">' +
-    ic("check") + (selOn(key) ? " Selecting" : " Select") + "</button>";
+function selActiveCount() {
+  let n = 0;
+  Object.keys(UI.selStore).forEach(function (k) { if ((UI.selStore[k] || []).length) n++; });
+  return n;
 }
 function bulkBar(key, allIds, opts) {
-  if (!selOn(key)) return "";
   opts = opts || {};
   const n = selIds(key).length, total = allIds.length;
-  return '<div class="bulkbar" data-bar="' + key + '" data-total="' + total + '">' +
+  const multi = selActiveCount() > 1;
+  return '<div class="bulkbar" data-bar="' + key + '" data-total="' + total + '" data-empty="' + (n ? "0" : "1") + '">' +
     '<span class="bulkcount" data-count>' + n + "<span>of " + total + " selected</span></span>" +
     '<button class="btn btn-sm" data-act="sel-all" data-list="' + key + '" data-ids="' + allIds.join(",") + '">' +
       (total && n >= total ? "Unselect all" : "Select all " + total) + "</button>" +
     '<button class="btn btn-sm" data-act="sel-none" data-list="' + key + '">Clear</button>' +
     '<span style="flex:1"></span>' +
-    (opts.edit ? '<button class="btn btn-sm" data-act="bulk-edit" data-list="' + key + '">' + ic("edit") + " Modify selected</button>" : "") +
+    (opts.edit ? '<button class="btn btn-sm js-mod" data-act="bulk-edit" data-list="' + key + '"' + (multi ? " hidden" : "") +
+      ' title="Modify is available when one list is selected at a time">' + ic("edit") + " Modify selected</button>" : "") +
     (opts.del ? '<button class="btn btn-sm btn-danger" data-act="bulk-del" data-list="' + key + '">' + ic("trash") + " Delete selected</button>" : "") +
-    '<button class="btn btn-sm" data-act="sel-off" data-list="' + key + '">Done</button>' +
   "</div>";
+}
+function selSyncModify() {
+  const multi = selActiveCount() > 1;
+  const btns = document.querySelectorAll(".bulkbar .js-mod");
+  Array.prototype.forEach.call(btns, function (b) { b.hidden = multi; });
 }
 function selSyncBar(key) {
   const bar = document.querySelector('.bulkbar[data-bar="' + key + '"]');
-  if (!bar) return;
   const n = selIds(key).length;
-  const total = Number(bar.getAttribute("data-total")) || 0;
-  const c = bar.querySelector("[data-count]");
-  if (c) c.innerHTML = n + "<span>of " + total + " selected</span>";
-  const btn = bar.querySelector('[data-act="sel-all"]');
-  if (btn) btn.textContent = (total && n >= total) ? "Unselect all" : "Select all " + total;
+  let total = 0;
+  if (bar) {
+    total = Number(bar.getAttribute("data-total")) || 0;
+    const c = bar.querySelector("[data-count]");
+    if (c) c.innerHTML = n + "<span>of " + total + " selected</span>";
+    const btn = bar.querySelector('[data-act="sel-all"]');
+    if (btn) btn.textContent = (total && n >= total) ? "Unselect all" : "Select all " + total;
+    bar.setAttribute("data-empty", n ? "0" : "1");
+    bar.setAttribute("data-total", String(total));
+  }
   const hdr = document.querySelector('input[data-selall="' + key + '"]');
   if (hdr) hdr.checked = total > 0 && n >= total;
+  selSyncModify();
 }
+function selSyncAll() { Object.keys(SEL_LABELS).forEach(function (k) { selSyncBar(k); }); }
 function selClickTarget(el) {
   const key = el.getAttribute("data-sel");
   if (key !== null) {
@@ -2758,7 +2771,7 @@ function selClickTarget(el) {
     if (!el.checked && i >= 0) ids.splice(i, 1);
     const tr = el.closest ? el.closest("tr") : null;
     if (tr) tr.classList.toggle("selrow", el.checked);
-    selSyncBar(key);
+    selSyncAll();
     return true;
   }
   const allKey = el.getAttribute("data-selall");
@@ -2771,7 +2784,7 @@ function selClickTarget(el) {
       const tr = b.closest ? b.closest("tr") : null;
       if (tr) tr.classList.toggle("selrow", el.checked);
     });
-    selSyncBar(allKey);
+    selSyncAll();
     return true;
   }
   return false;
@@ -2784,7 +2797,7 @@ function bulkSetAll(key, ids, on) {
     const tr = b.closest ? b.closest("tr") : null;
     if (tr) tr.classList.toggle("selrow", b.checked);
   });
-  selSyncBar(key);
+  selSyncAll();
 }
 function bulkDelete(key) {
   const ids = selIds(key).slice();
@@ -3001,7 +3014,6 @@ function viewMachines() {
       '<button class="btn" data-act="export-machines">' + ic("download") + ' Export CSV</button>' +
       (can("masterWrite") ? '<button class="btn" data-act="import-machines-excel">' + ic("upload") + ' Excel import</button>' : "") +
       '<button class="btn" data-act="excel-template" data-kind="machines">Template</button>' +
-      selToggleBtn("machines", can("masterWrite") || can("del")) +
       (can("masterWrite") ? '<button class="btn btn-primary" data-act="add-machine">' + ic("plus") + " Add machine</button>" : "")) +
     '<div class="filter-bar" style="border-bottom:1px solid var(--line)">' +
       '<input class="inp" id="machQ" data-f="q" placeholder="Search code, type, serial, operator" value="' + esc(f.q || "") + '" style="min-width:250px">' +
@@ -3337,8 +3349,7 @@ function viewFuel() {
 
   return pageHead("Fuel log", "Every litre issued, by machine and meter reading. Consumption is the litres between refuels divided by the meter movement.",
       '<button class="btn" data-act="export-fuel">' + ic("download") + ' Export CSV</button>' +
-      '<button class="btn btn-primary" data-act="fleet-fuel-report">' + ic("print") + " Fuel report</button>" +
-      selToggleBtn("fuel", can("dataWrite") || can("del"))) +
+      '<button class="btn btn-primary" data-act="fleet-fuel-report">' + ic("print") + " Fuel report</button>") +
     '<div class="kpi-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
       '<div class="kpi"><div class="kpi-label">Litres, ' + days + " days</div><div class=\"kpi-value\">" + num(litres) + '</div><div class="kpi-note">' + num(rows.length) + " entries</div></div>" +
       '<div class="kpi"><div class="kpi-label">Fuel cost</div><div class="kpi-value">' + num(cost) + '</div><div class="kpi-note">' + money(cost / Math.max(1, days) * 30) + " per month</div></div>" +
@@ -3416,7 +3427,6 @@ function viewParts() {
       (can("masterWrite") ? '<button class="btn" data-act="import-parts-excel">' + ic("upload") + ' Excel import</button>' : "") +
       '<button class="btn" data-act="excel-template" data-kind="parts">Template</button>' +
       (canPartEdit() ? '<button class="btn" data-act="add-part">' + ic("plus") + " Add part</button>" : "") +
-      selToggleBtn("parts", canPartEdit() || canPartDelete()) +
       (can("dataWrite") ? '<button class="btn btn-primary" data-act="receive-stock">' + ic("upload") + " Receive stock</button>" : "")) +
     '<div class="g-4" style="margin-bottom:14px">' +
       miniStat("Stock value", money(value), "at latest receipt cost") +
@@ -3457,15 +3467,15 @@ function viewParts() {
           (can("dataWrite") ? '<button class="btn btn-sm" data-act="receive-part" data-id="' + p.id + '">In</button>' : "") + "</div></div>";
       }).join("") : '<div class="pcard"><span class="muted small">No part matches those filters.</span></div>') + "</div></div>" +
 
-    '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Recent stock movements</div><span style="flex:1"></span><span class="tiny muted">issues and receipts, newest first</span>' +
-      selToggleBtn("moves", canPartDelete()) + "</div>" +
+    '<div class="panel section-gap"><div class="panel-head"><div class="panel-title">Recent stock movements</div><span style="flex:1"></span><span class="tiny muted">issues and receipts, newest first</span></div>' +
       bulkBar("moves", recent.filter(function (mv) { return movementEditable(mv, partById(mv.partId) || {}); }).map(function (mv) { return mv.id; }), { del: canPartDelete() }) +
       '<div class="table-wrap"><table class="tbl">' +
       '<thead><tr>' + selHead("moves", recent.filter(function (mv) { return movementEditable(mv, partById(mv.partId) || {}); }).map(function (mv) { return mv.id; })) + '<th>Date</th><th>Type</th><th>Part no.</th><th>Description</th><th class="num">Qty</th><th>Machine</th><th>Vendor</th><th>Reference</th><th></th></tr></thead><tbody>' +
       recent.map(function (mv) {
         const p = partById(mv.partId) || {};
         const m = machineById(mv.machineId) || {};
-        return '<tr' + (selHas("moves", mv.id) ? ' class="selrow"' : "") + '>' + selCell("moves", mv.id) + '<td class="mono" style="white-space:nowrap">' + esc(mv.date) + '</td><td><span class="tag ' + (mv.type === "IN" ? "ok" : "") + '">' + mv.type + "</span></td>" +
+        const mvOk = movementEditable(mv, p) && canPartDelete();
+        return '<tr' + (selHas("moves", mv.id) ? ' class="selrow"' : "") + '>' + (mvOk ? selCell("moves", mv.id) : '<td class="selcol"></td>') + '<td class="mono" style="white-space:nowrap">' + esc(mv.date) + '</td><td><span class="tag ' + (mv.type === "IN" ? "ok" : "") + '">' + mv.type + "</span></td>" +
           '<td class="cell-code">' + (p.id ? '<a class="link" data-act="part-detail" data-id="' + p.id + '">' + esc(p.partNo || "—") + "</a>" : "—") + '</td><td class="small soft">' + esc(p.name || "") + "</td>" +
           '<td class="num">' + num(mv.qty) + "</td>" +
           '<td class="small">' + (m.code ? '<a data-machine="' + m.id + '" style="cursor:pointer;color:var(--amber-2)">' + esc(m.code) + '</a><div class="cell-sub soft">' + esc(m.name || "") + "</div>" : "—") + "</td>" +
@@ -3583,8 +3593,7 @@ function viewServices() {
 
   return pageHead("Work orders", "Every repair, service and inspection stays attached to one machine, one technician and one cost.",
       '<button class="btn" data-act="export-services">' + ic("download") + ' Export CSV</button>' +
-      (can("dataWrite") ? '<button class="btn btn-primary" data-act="add-service">' + ic("plus") + " New work order</button>" : "") +
-      selToggleBtn("wo", can("dataWrite") || can("del"))) +
+      (can("dataWrite") ? '<button class="btn btn-primary" data-act="add-service">' + ic("plus") + " New work order</button>" : "")) +
     '<div class="g-4" style="margin-bottom:14px">' +
       miniStat("Open work orders", String(open), "awaiting completion", open ? "warn" : "ok") +
       miniStat("Cost, 30 days", money(monthCost), "parts + labour + external") +
