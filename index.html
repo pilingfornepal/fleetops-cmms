@@ -2699,8 +2699,8 @@ function viewDashboard() {
 /* ============================ 16b. BULK SELECTION ============================ */
 UI.selMode = UI.selMode || "";
 UI.selStore = UI.selStore || {};
-const SEL_LABELS = { machines: "machine", parts: "part number", wo: "work order", fuel: "fuel entry", moves: "stock movement" };
-const SEL_PLURALS = { machines: "machines", parts: "part numbers", wo: "work orders", fuel: "fuel entries", moves: "stock movements" };
+const SEL_LABELS = { machines: "machine", parts: "part number", wo: "work order", fuel: "fuel entry", moves: "stock movement", mlog: "daily log" };
+const SEL_PLURALS = { machines: "machines", parts: "part numbers", wo: "work orders", fuel: "fuel entries", moves: "stock movements", mlog: "daily logs" };
 function selPlural(key, n) { return n === 1 ? (SEL_LABELS[key] || "record") : (SEL_PLURALS[key] || "records"); }
 function selIds(key) {
   if (!UI.selStore[key]) UI.selStore[key] = [];
@@ -2727,15 +2727,15 @@ function bulkBar(key, allIds, opts) {
   opts = opts || {};
   const n = selIds(key).length, total = allIds.length;
   const multi = selActiveCount() > 1;
-  return '<div class="bulkbar" data-bar="' + key + '" data-total="' + total + '" data-empty="' + (n ? "0" : "1") + '">' +
+  return '<div class="bulkbar" data-bar="' + key + '" data-total="' + total + '" data-empty="' + (n ? "0" : "1") + '" data-from="' + (opts.from || "") + '">' +
     '<span class="bulkcount" data-count>' + n + "<span>of " + total + " selected</span></span>" +
     '<button class="btn btn-sm" data-act="sel-all" data-list="' + key + '" data-ids="' + allIds.join(",") + '">' +
       (total && n >= total ? "Unselect all" : "Select all " + total) + "</button>" +
     '<button class="btn btn-sm" data-act="sel-none" data-list="' + key + '">Clear</button>' +
     '<span style="flex:1"></span>' +
-    (opts.edit ? '<button class="btn btn-sm js-mod" data-act="bulk-edit" data-list="' + key + '"' + (multi ? " hidden" : "") +
+    (opts.edit ? '<button class="btn btn-sm js-mod" data-act="bulk-edit" data-list="' + key + '" data-from="' + (opts.from || "") + '"' + (multi ? " hidden" : "") +
       ' title="Modify is available when one list is selected at a time">' + ic("edit") + " Modify selected</button>" : "") +
-    (opts.del ? '<button class="btn btn-sm btn-danger" data-act="bulk-del" data-list="' + key + '">' + ic("trash") + " Delete selected</button>" : "") +
+    (opts.del ? '<button class="btn btn-sm btn-danger" data-act="bulk-del" data-list="' + key + '" data-from="' + (opts.from || "") + '">' + ic("trash") + " Delete selected</button>" : "") +
   "</div>";
 }
 function selSyncModify() {
@@ -2799,7 +2799,17 @@ function bulkSetAll(key, ids, on) {
   });
   selSyncAll();
 }
-function bulkDelete(key) {
+function selRefreshBoxes(key) {
+  const boxes = document.querySelectorAll('input[data-sel="' + key + '"]');
+  Array.prototype.forEach.call(boxes, function (b) {
+    const on = selHas(key, b.getAttribute("data-selid"));
+    b.checked = on;
+    const tr = b.closest ? b.closest("tr") : null;
+    if (tr) tr.classList.toggle("selrow", on);
+  });
+  selSyncAll();
+}
+function bulkDelete(key, from) {
   const ids = selIds(key).slice();
   if (!ids.length) { toast("Tick at least one row first.", "err"); return; }
   if (key === "parts" || key === "moves") {
@@ -2816,6 +2826,7 @@ function bulkDelete(key) {
     });
     extra = "\n\nAlso removed: " + f + " fuel entries, " + s + " work orders, " + l + " daily logs, " + p + " PM tasks and PM completions.";
   }
+  if (key === "mlog") extra = "\n\nThe dashboard meter of every affected machine is recalculated from its latest remaining daily log.";
   if (!confirm("Delete " + ids.length + " " + selPlural(key, ids.length) + "?\n\nThis cannot be undone." + extra)) return;
   let n = 0, skipped = 0;
   if (key === "machines") {
@@ -2843,6 +2854,16 @@ function bulkDelete(key) {
   } else if (key === "fuel") {
     DB.fuel = DB.fuel.filter(function (x) { return ids.indexOf(x.id) < 0; });
     n = ids.length;
+  } else if (key === "mlog") {
+    const touched = {};
+    ids.forEach(function (id) {
+      const l = DB.meterLogs.find(function (x) { return x.id === id; });
+      if (!l) { skipped++; return; }
+      touched[l.machineId] = 1;
+      DB.meterLogs = DB.meterLogs.filter(function (x) { return x.id !== id; });
+      n++;
+    });
+    Object.keys(touched).forEach(function (mid) { syncMachineMeterFromLogs(machineById(mid)); });
   } else if (key === "moves") {
     const touched = {};
     ids.forEach(function (id) {
@@ -2871,6 +2892,7 @@ function bulkDelete(key) {
   selExit(key);
   saveDB();
   render();
+  if (key === "mlog" && from === "fleet") openMeterLogs();
   toast(n + " " + selPlural(key, n) + " deleted" + (skipped ? " · " + skipped + " skipped" : ""), skipped && !n ? "err" : "ok");
 }
 function removeMachinesByIds(ids) {
@@ -2909,11 +2931,18 @@ function bulkFields(key) {
     { id: "bTech", label: "Technician / fitter", type: "text" }
   ];
   if (key === "fuel") return [
-    { id: "bStation", label: "Fuel station", type: "text" }
+    { id: "bStation", label: "Fuel station", type: "text" },
+    { id: "bFSite", label: "Site", type: "select", options: DB.settings.sites }
+  ];
+  if (key === "mlog") return [
+    { id: "bShift", label: "Shift", type: "select", options: ["Day", "Night", "General"] },
+    { id: "bOperator", label: "Operator", type: "text", options: operatorList() },
+    { id: "bSite", label: "Site", type: "select", options: DB.settings.sites },
+    { id: "bWork", label: "Work performed / activity", type: "text" }
   ];
   return [];
 }
-function bulkEditModal(key) {
+function bulkEditModal(key, from) {
   const ids = selIds(key).slice();
   const label = SEL_LABELS[key] || "record";
   if (!ids.length) { toast("Tick at least one row first.", "err"); return; }
@@ -2921,6 +2950,7 @@ function bulkEditModal(key) {
   if (key === "parts" && !canPartEdit()) { toast("Your role cannot edit part numbers.", "err"); return; }
   if (key === "wo" && !can("dataWrite")) { toast("Your role cannot edit work orders.", "err"); return; }
   if (key === "fuel" && !can("dataWrite")) { toast("Your role cannot edit fuel entries.", "err"); return; }
+  if (key === "mlog" && !can("dataWrite")) { toast("Your role cannot edit daily logs.", "err"); return; }
   const fields = bulkFields(key);
   let body = '<div class="info-box" style="margin-bottom:12px">Applying to <b>' + ids.length + " " + selPlural(key, ids.length) + "</b>. " +
     "Leave a field blank to keep the current value on every selected row.</div><div class=\"form-grid\">";
@@ -2963,6 +2993,14 @@ function bulkEditModal(key) {
         } else if (key === "fuel") {
           const x = DB.fuel.find(function (y) { return y.id === id; }); if (!x) return;
           if (ch.bStation) x.station = ch.bStation;
+          if (ch.bFSite) x.site = ch.bFSite;
+        } else if (key === "mlog") {
+          const lg = DB.meterLogs.find(function (y) { return y.id === id; }); if (!lg) return;
+          if (ch.bShift) lg.shift = ch.bShift;
+          if (ch.bOperator) { lg.operator = ch.bOperator; ensureOperator(ch.bOperator); }
+          if (ch.bSite) lg.site = ch.bSite;
+          if (ch.bWork) lg.work = ch.bWork;
+          lg.updatedAt = nowISO();
         }
         n++;
       });
@@ -2972,6 +3010,7 @@ function bulkEditModal(key) {
       }).join("; "));
       selExit(key);
       toast(n + " " + selPlural(key, n) + " updated", "ok");
+      if (key === "mlog" && from === "fleet") setTimeout(openMeterLogs, 0);
     }
   });
 }
@@ -3195,6 +3234,7 @@ function lastServiceRecord(m) {
 var MLOG_SORTS = [
   ["date-desc", "Date · newest first"],
   ["date-asc", "Date · oldest first"],
+  ["site", "Site · A to Z"],
   ["operator", "Operator · A to Z"],
   ["used", "Operating hours · high to low"],
   ["idle", "Idle hours · high to low"],
@@ -3225,6 +3265,7 @@ function sortMeterLogs(list, mode, machineOf) {
   const tie = function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); };
   arr.sort(function (a, b) {
     if (key === "date-asc") return -tie(a, b);
+    if (key === "site") return String(a.__site || "~").localeCompare(String(b.__site || "~")) || tie(a, b);
     if (key === "operator") return String(a.operator || "~").localeCompare(String(b.operator || "~")) || tie(a, b);
     if (key === "code") return codeOf(a).localeCompare(codeOf(b)) || tie(a, b);
     if (key === "idle") return (Number(b.idle) || 0) - (Number(a.idle) || 0) || tie(a, b);
@@ -3241,6 +3282,7 @@ function mtLogs(m) {
     const c = {};
     Object.keys(l).forEach(function (k) { c[k] = l[k]; });
     c.__used = usedMap[l.id] === null ? 0 : usedMap[l.id];
+    c.__site = l.site || m.site;
     return c;
   }), MLOG_SORT.machine);
   const latest = latestMeterLog(m);
@@ -3277,17 +3319,18 @@ function mtLogs(m) {
       '<span style="flex:1"></span>' +
       '<span class="small muted">' + (meterUnit(m) === "km" ? "Distance" : "Operating hours") + ' in view · <b>' + num(viewUse, 1) + " " + meterUnit(m) +
         '</b> over ' + num(dayCount) + " " + (dayCount === 1 ? "day" : "days") + ' · <b>' + num(perDay, 1) + " " + meterUnit(m) + "/day</b></span></div>" +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:11%"><col style="width:6%"><col style="width:12%"><col style="width:9%"><col style="width:9%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:23%"><col style="width:10%"></colgroup>' +
-    '<thead><tr><th>Date</th><th>Shift</th><th>Operator</th><th class="num">Opening</th><th class="num">Closing</th><th class="num">' + (meterUnit(m) === "km" ? "Distance" : "Operating") + '</th><th class="num">Idle</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
+    bulkBar("mlog", rows.map(function (l) { return l.id; }), { edit: can("dataWrite"), del: can("del"), from: "machine" }) +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:11%"><col style="width:6%"><col style="width:12%"><col style="width:9%"><col style="width:9%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:21%"><col style="width:10%"></colgroup>' +
+    '<thead><tr>' + selHead("mlog", rows.map(function (l) { return l.id; })) + '<th>Date</th><th>Shift</th><th>Operator</th><th class="num">Opening</th><th class="num">Closing</th><th class="num">' + (meterUnit(m) === "km" ? "Distance" : "Operating") + '</th><th class="num">Idle</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (l, i) {
       const used = usedMap[l.id];
-      return "<tr><td>" + esc(l.date) + '</td><td class="small">' + esc(l.shift || "—") + '</td><td class="small trunc">' + esc(l.operator || "—") +
+      return '<tr' + (selHas("mlog", l.id) ? ' class="selrow"' : "") + ">" + selCell("mlog", l.id) + "<td>" + esc(l.date) + '</td><td class="small">' + esc(l.shift || "—") + '</td><td class="small trunc">' + esc(l.operator || "—") +
         '</td><td class="num">' + (l.openReading === null || l.openReading === undefined ? "—" : meterFmt(l.openReading)) + '</td><td class="num">' + meterFmt(l.reading) + " " + meterUnit(m) +
         '</td><td class="num">' + (used === null ? "—" : meterFmt(used) + " " + meterUnit(m)) + '</td><td class="num">' + num(l.idle || 0, 1) +
         '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-meter-log" data-id="' + l.id + '" title="Edit this daily log">' + ic("edit") + "</button> " : "") +
         (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '" title="Delete this daily log">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
-    }).join("") : '<tr><td colspan="10" class="tbl-empty">No daily entries for this machine. Log the shift to start the history.</td></tr>') +
+    }).join("") : '<tr><td colspan="11" class="tbl-empty">No daily entries for this machine. Log the shift to start the history.</td></tr>') +
     "</tbody></table></div>" +
     '<div class="panel-foot">Opening and closing readings give the shift use — the operating hours for that day; idle and breakdown hours come from the same entry. The latest closing reading drives the machine dashboard, PM due points and the register. The log keeps the most recent 24 entries per machine — export CSV regularly for a permanent record.</div></div>';
 }
@@ -3394,7 +3437,20 @@ function viewFuel() {
   const f = UI.filters;
   const days = Number(f.days || 90);
   const from = daysAgo(days);
-  const rows = DB.fuel.filter(function (x) { return x.date >= from; }).slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+  const rows = DB.fuel.filter(function (x) { return x.date >= from; }).slice();
+  const fsort = f.fsort || "date-desc";
+  const fCode = function (x) { return ((machineById(x.machineId) || {}).code) || ""; };
+  const fSite = function (x) { return x.site || ((machineById(x.machineId) || {}).site) || ""; };
+  rows.sort(function (a, b) {
+    const tie = a.date < b.date ? 1 : (a.date > b.date ? -1 : 0);
+    if (fsort === "date-asc") return -tie;
+    if (fsort === "site") return fSite(a).localeCompare(fSite(b)) || tie;
+    if (fsort === "code") return fCode(a).localeCompare(fCode(b)) || tie;
+    if (fsort === "station") return String(a.station || "~").localeCompare(String(b.station || "~")) || tie;
+    if (fsort === "litres") return (Number(b.liters) || 0) - (Number(a.liters) || 0) || tie;
+    if (fsort === "cost") return (Number(b.cost) || 0) - (Number(a.cost) || 0) || tie;
+    return tie;
+  });
   const months = lastMonths(days > 180 ? 12 : 6);
   const series = months.map(function (k) {
     const r = DB.fuel.filter(function (x) { return monthKey(x.date) === k; });
@@ -3422,7 +3478,10 @@ function viewFuel() {
       '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel spend by month</div><span style="flex:1"></span>' +
         '<select class="sel" data-f="days">' + opt(30, days) + opt(90, days) + opt(365, days) + "</select></div>" +
         '<div class="panel-body">' + svgBar(series, { height: 170, label: "Fuel spend" }) + "</div></div>" +
-      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + expenses(rows.length, days) + "</span></div><span style=\"flex:1\"></span></div>" +
+      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + expenses(rows.length, days) + "</span></div><span style=\"flex:1\"></span>" +
+        '<select class="sel" data-f="fsort">' + [["date-desc", "Date · newest first"], ["date-asc", "Date · oldest first"], ["site", "Site · A to Z"], ["code", "Machine code · A to Z"], ["station", "Fuel station · A to Z"], ["litres", "Litres · high to low"], ["cost", "Cost · high to low"]].map(function (o) {
+          return '<option value="' + o[0] + '"' + (fsort === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
+        }).join("") + "</select></div>" +
         bulkBar("fuel", rows.slice(0, 60).map(function (x) { return x.id; }), { edit: can("dataWrite"), del: can("del") }) +
         '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:11%"><col style="width:11%"><col style="width:18%"><col style="width:10%"><col style="width:11%"><col style="width:11%"><col style="width:14%"><col style="width:12%"></colgroup>' +
         '<thead><tr>' + selHead("fuel", rows.slice(0, 60).map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Type / model</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th></tr></thead><tbody>' +
@@ -4571,6 +4630,7 @@ function fleetMeterLogRows() {
       c.__used = usedMap[l.id] === null ? 0 : usedMap[l.id];
       c.__code = m.code;
       c.__unit = meterUnit(m);
+      c.__site = l.site || m.site;
       all.push(c);
     });
   });
@@ -4578,7 +4638,7 @@ function fleetMeterLogRows() {
     if (machineById(l.machineId)) return;
     const c = {};
     Object.keys(l).forEach(function (k) { c[k] = l[k]; });
-    c.__used = 0; c.__code = ""; c.__unit = "h";
+    c.__used = 0; c.__code = ""; c.__unit = "h"; c.__site = l.site || "";
     all.push(c);
   });
   return all;
@@ -4594,18 +4654,19 @@ function openMeterLogs() {
       '<button class="btn btn-sm" data-act="export-meter-logs">' + ic("download") + " Export CSV</button>" +
       (can("dataWrite") ? '<button class="btn btn-sm" data-act="import-meters-excel">' + ic("upload") + " Excel import</button>" : "") +
       '<button class="btn btn-sm" data-act="excel-template" data-kind="meters">Template</button></div>' +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:7%"><col style="width:15%"><col style="width:11%"><col style="width:9%"><col style="width:7%"><col style="width:17%"><col style="width:10%"></colgroup>' +
-    '<thead><tr><th>Date</th><th>Machine / site</th><th>Shift</th><th>Operator</th><th class="num">Closing</th><th class="num">Operating</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
+    bulkBar("mlog", rows.map(function (l) { return l.id; }), { edit: can("dataWrite"), del: can("del"), from: "fleet" }) +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:9%"><col style="width:14%"><col style="width:7%"><col style="width:14%"><col style="width:10%"><col style="width:9%"><col style="width:7%"><col style="width:18%"><col style="width:10%"></colgroup>' +
+    '<thead><tr>' + selHead("mlog", rows.map(function (l) { return l.id; })) + '<th>Date</th><th>Machine / site</th><th>Shift</th><th>Operator</th><th class="num">Closing</th><th class="num">Operating</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (l) {
       const m = machineById(l.machineId) || {};
       const used = l.__used;
-      return "<tr><td>" + esc(shortDate(l.date)) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(l.site || m.site || "—") + '</div></td><td class="small">' + esc(l.shift || "—") +
+      return '<tr' + (selHas("mlog", l.id) ? ' class="selrow"' : "") + ">" + selCell("mlog", l.id) + "<td>" + esc(shortDate(l.date)) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(l.site || m.site || "—") + '</div></td><td class="small">' + esc(l.shift || "—") +
         '</td><td class="small trunc">' + esc(l.operator || "—") +
         '</td><td class="num">' + meterFmt(l.reading) + " " + (m.meterType === "KM" ? "km" : "h") +
         '</td><td class="num">' + meterFmt(used) + " " + l.__unit + '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-meter-log" data-id="' + l.id + '" title="Edit this daily log">' + ic("edit") + "</button> " : "") +
         (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '" title="Delete this daily log">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
-    }).join("") : '<tr><td colspan="9" class="tbl-empty">No daily entries yet.</td></tr>') +
+    }).join("") : '<tr><td colspan="10" class="tbl-empty">No daily entries yet.</td></tr>') +
     "</tbody></table></div>";
   openModal({ title: "Daily machine logs", wide: true, body: body, hideSave: true });
 }
@@ -7780,8 +7841,8 @@ function handleAction(act, el, id) {
       rerenderView();
       return;
     }
-    case "sel-off": selExit(el.getAttribute("data-list") || ""); rerenderView(); return;
-    case "sel-none": selClear(el.getAttribute("data-list") || ""); rerenderView(); return;
+    case "sel-off": { const k0 = el.getAttribute("data-list") || ""; selExit(k0); selRefreshBoxes(k0); rerenderView(); return; }
+    case "sel-none": { const k1 = el.getAttribute("data-list") || ""; selClear(k1); selRefreshBoxes(k1); rerenderView(); return; }
     case "sel-all": {
       const sk2 = el.getAttribute("data-list") || "";
       const ids2 = (el.getAttribute("data-ids") || "").split(",").filter(function (x) { return x; });
@@ -7789,8 +7850,8 @@ function handleAction(act, el, id) {
       bulkSetAll(sk2, ids2, !allOn);
       return;
     }
-    case "bulk-del": bulkDelete(el.getAttribute("data-list") || ""); return;
-    case "bulk-edit": bulkEditModal(el.getAttribute("data-list") || ""); return;
+    case "bulk-del": bulkDelete(el.getAttribute("data-list") || "", el.getAttribute("data-from") || ""); return;
+    case "bulk-edit": bulkEditModal(el.getAttribute("data-list") || "", el.getAttribute("data-from") || ""); return;
     case "add-pm": pmTaskModal(id); return;
     case "pm-done": pmDoneModal(id); return;
     case "apply-pm": if (requirePerm("masterWrite")) { applyPmTemplates(); render(); } return;
