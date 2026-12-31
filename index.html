@@ -2163,11 +2163,17 @@ function meterAt(m, date) {
   return rows.length ? rows[rows.length - 1] : null;
 }
 function meterUsage(m, days) {
-  const latest = latestMeterLog(m);
-  if (!latest) return { dist: null, perDay: null, latest: null };
-  const from = daysAgo(days);
-  const start = meterAt(m, from);
-  if (!start) return { dist: null, perDay: null, latest: latest };
+  const rows = meterLogRows(m.id);
+  if (!rows.length) return { dist: null, perDay: null, latest: null };
+  const latest = rows[rows.length - 1];
+  const today = todayISO();
+  /* Anchor the window on the latest entry so an older sheet still reports a real figure
+     instead of a zero that looks like lost data. */
+  const anchor = latest.date && latest.date < today ? latest.date : today;
+  const from = addDays(anchor, -days);
+  let start = meterAt(m, from);
+  if (!start && rows.length > 1) start = rows[0];
+  if (!start || start.id === latest.id) return { dist: null, perDay: null, latest: latest };
   const dist = Math.max(0, latest.reading - start.reading);
   const span = Math.max(1, dayDiff(latest.date, start.date));
   return { dist: dist, perDay: dist / span, latest: latest, start: start };
@@ -2179,16 +2185,51 @@ function logUsed(l) {
   if (!isFinite(n)) return null;
   return Math.max(0, Number(l.reading) - n);
 }
-var METER_LOG_KEEP = 24;
+var METER_LOG_KEEP = 2000;
 function trimMeterLogs() {
   const groups = {};
   DB.meterLogs.forEach(function (l) { (groups[l.machineId] = groups[l.machineId] || []).push(l); });
   const keepIds = {};
   Object.keys(groups).forEach(function (id) {
-    groups[id].sort(function (a, b) { return String(a.createdAt || a.date) < String(b.createdAt || b.date) ? -1 : 1; })
-      .slice(-METER_LOG_KEEP).forEach(function (l) { keepIds[l.id] = 1; });
+    groups[id].sort(function (a, b) {
+      const ad = String(a.date || ""), bd = String(b.date || "");
+      if (ad !== bd) return ad < bd ? -1 : 1;
+      const ac = String(a.createdAt || a.date || ""), bc = String(b.createdAt || b.date || "");
+      if (ac !== bc) return ac < bc ? -1 : 1;
+      return String(a.id) < String(b.id) ? -1 : 1;
+    }).slice(-METER_LOG_KEEP).forEach(function (l) { keepIds[l.id] = 1; });
   });
   DB.meterLogs = DB.meterLogs.filter(function (l) { return keepIds[l.id]; });
+}
+/* One-off repair for data written by older builds: a closing reading of zero wiped the
+   dashboard meter, and a register import with a blank meter column set it back to zero. */
+function healMeterData() {
+  const positive = {};
+  DB.meterLogs.forEach(function (l) { if (Number(l.reading) > 0) positive[l.machineId] = 1; });
+  const before = DB.meterLogs.length;
+  DB.meterLogs = DB.meterLogs.filter(function (l) {
+    if (Number(l.reading) > 0) return true;
+    return !positive[l.machineId];
+  });
+  const removed = before - DB.meterLogs.length;
+  let fixed = 0;
+  DB.machines.forEach(function (m) {
+    const rows = meterLogRows(m.id);
+    if (!rows.length) return;
+    const latest = rows[rows.length - 1];
+    if (!(Number(m.meter) > 0) && Number(latest.reading) > 0) {
+      m.meter = Number(latest.reading);
+      m.meterAt = latest.date;
+      fixed++;
+    } else if (!m.meterAt) {
+      m.meterAt = latest.date;
+      fixed++;
+    }
+  });
+  if (removed || fixed) {
+    try { saveDB(true); } catch (e) { /* storage may be full */ }
+  }
+  return { removed: removed, fixed: fixed };
 }
 function dailyWorkText(m) {
   const cat = (m && m.category) || "";
@@ -3252,8 +3293,20 @@ function mlogSortSelect(id, scope, mode) {
 function mlogUsedMap(asc) {
   const map = {};
   asc.forEach(function (l, i) {
+    const prev = i > 0 ? asc[i - 1] : null;
+    const prevClose = prev ? Number(prev.reading) : null;
+    const closeN = Number(l.reading);
+    const openN = (l.openReading === null || l.openReading === undefined || l.openReading === "") ? null : Number(l.openReading);
     let u = logUsed(l);
-    if ((u === null || u === undefined) && i > 0) u = Math.max(0, Number(l.reading) - Number(asc[i - 1].reading));
+    if (u !== null && u !== undefined && prevClose !== null && isFinite(prevClose) && prevClose > 0 && openN !== null && isFinite(openN)) {
+      /* A stored opening of zero, or one below the closing meter of the entry before it, is a sheet artefact.
+         Trust the meter chain instead so one bad cell cannot report the whole reading as one shift. */
+      if (openN <= 0 || openN < prevClose - 0.001) u = Math.max(0, closeN - prevClose);
+    }
+    if ((u === null || u === undefined) && prevClose !== null && isFinite(prevClose)) u = Math.max(0, closeN - prevClose);
+    /* A first entry with a zero opening cannot be trusted to mean "from new": report it as unknown
+       rather than as the whole meter reading for one day. */
+    if (prevClose === null && openN === 0 && closeN > 0) u = null;
     map[l.id] = u === null || u === undefined ? null : u;
   });
   return map;
@@ -3288,22 +3341,26 @@ function mtLogs(m) {
   const latest = latestMeterLog(m);
   const u30 = meterUsage(m, 30);
   const last = lastServiceRecord(m);
-  const since = last && last.meter ? Math.max(0, m.meter - Number(last.meter)) : null;
-  const loggedUse = sum(rows, function (l) { const u = logUsed(l); return u === null ? 0 : u; });
+  const meterNow = latest ? Number(latest.reading) : Number(m.meter);
+  const since = last && last.meter ? Math.max(0, meterNow - Number(last.meter)) : null;
+  const loggedUse = sum(rows, function (l) { const u = usedMap[l.id]; return u === null || u === undefined ? 0 : u; });
   const idle = sum(rows, function (l) { return Number(l.idle) || 0; });
   const down = sum(rows, function (l) { return Number(l.down) || 0; });
   const viewUse = sum(asc, function (l) { const u = usedMap[l.id]; return u === null ? 0 : u; });
+  /* A stored opening of zero on a later entry came from a blank sheet cell; show it as unknown. */
+  const zeroOpen = {};
+  asc.forEach(function (l, i) { if (i > 0 && Number(l.openReading) === 0) zeroOpen[l.id] = 1; });
   const daySet = {};
   asc.forEach(function (l) { daySet[l.date] = 1; });
   const dayCount = Object.keys(daySet).length;
   const perDay = dayCount ? viewUse / dayCount : 0;
   return '<div class="kpi-strip eight">' +
-      '<div class="kpi"><div class="kpi-label">Latest reading</div><div class="kpi-value">' + meterFmt(m.meter) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (latest ? "as of " + esc(latest.date) : "no daily log yet") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Latest logged reading</div><div class="kpi-value">' + meterFmt(meterNow) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (latest ? "daily log · " + esc(latest.date) : "no daily log yet") + "</div></div>" +
       '<div class="kpi"><div class="kpi-label">Since last service</div><div class="kpi-value">' + (since === null ? "—" : meterFmt(since)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (last ? esc(last.wo) + " · " + esc(last.date) : "no closed work order") + "</div></div>" +
-      '<div class="kpi"><div class="kpi-label">Last 30 days</div><div class="kpi-value">' + (u30.dist === null ? "—" : num(u30.dist)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">from daily readings</div></div>' +
-      '<div class="kpi"><div class="kpi-label">Average per day</div><div class="kpi-value">' + (u30.perDay === null ? "—" : num(u30.perDay, 1)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">last 30 days</div></div>' +
-      '<div class="kpi"><div class="kpi-label">Daily entries</div><div class="kpi-value">' + num(rows.length) + '</div><div class="kpi-note">newest first</div></div>' +
-      '<div class="kpi"><div class="kpi-label">' + (meterUnit(m) === "km" ? "Distance logged" : "Operating hours logged") + '</div><div class="kpi-value">' + num(loggedUse, 1) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">from opening readings</div></div>' +
+      '<div class="kpi"><div class="kpi-label">Last 30 days</div><div class="kpi-value">' + (u30.dist === null ? "—" : num(u30.dist)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (latest ? "to " + esc(shortDate(latest.date)) : "from daily readings") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Average per day</div><div class="kpi-value">' + (u30.perDay === null ? "—" : num(u30.perDay, 1)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">across the same readings</div></div>' +
+      '<div class="kpi"><div class="kpi-label">Daily entries</div><div class="kpi-value">' + num(asc.length) + '</div><div class="kpi-note">all entries kept</div></div>' +
+      '<div class="kpi"><div class="kpi-label">' + (meterUnit(m) === "km" ? "Distance logged" : "Operating hours logged") + '</div><div class="kpi-value">' + num(loggedUse, 1) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">operating column total</div></div>' +
       '<div class="kpi"><div class="kpi-label">Idle hours</div><div class="kpi-value">' + num(idle, 1) + '<span class="tiny muted"> h</span></div><div class="kpi-note">running without work</div></div>' +
       '<div class="kpi"><div class="kpi-label">Breakdown hours</div><div class="kpi-value">' + num(down, 1) + '<span class="tiny muted"> h</span></div><div class="kpi-note">lost on these shifts</div></div>' +
     "</div>" +
@@ -3325,14 +3382,14 @@ function mtLogs(m) {
     (rows.length ? rows.map(function (l, i) {
       const used = usedMap[l.id];
       return '<tr' + (selHas("mlog", l.id) ? ' class="selrow"' : "") + ">" + selCell("mlog", l.id) + "<td>" + esc(l.date) + '</td><td class="small">' + esc(l.shift || "—") + '</td><td class="small trunc">' + esc(l.operator || "—") +
-        '</td><td class="num">' + (l.openReading === null || l.openReading === undefined ? "—" : meterFmt(l.openReading)) + '</td><td class="num">' + meterFmt(l.reading) + " " + meterUnit(m) +
+        '</td><td class="num">' + (l.openReading === null || l.openReading === undefined || zeroOpen[l.id] ? "—" : meterFmt(l.openReading)) + '</td><td class="num">' + meterFmt(l.reading) + " " + meterUnit(m) +
         '</td><td class="num">' + (used === null ? "—" : meterFmt(used) + " " + meterUnit(m)) + '</td><td class="num">' + num(l.idle || 0, 1) +
         '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-meter-log" data-id="' + l.id + '" title="Edit this daily log">' + ic("edit") + "</button> " : "") +
         (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '" title="Delete this daily log">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
     }).join("") : '<tr><td colspan="11" class="tbl-empty">No daily entries for this machine. Log the shift to start the history.</td></tr>') +
     "</tbody></table></div>" +
-    '<div class="panel-foot">Opening and closing readings give the shift use — the operating hours for that day; idle and breakdown hours come from the same entry. The latest closing reading drives the machine dashboard, PM due points and the register. The log keeps the most recent 24 entries per machine — export CSV regularly for a permanent record.</div></div>';
+    '<div class="panel-foot">Opening and closing readings give the shift use — the operating hours for that day; idle and breakdown hours come from the same entry. The latest closing reading drives the machine dashboard, PM due points and the register, and importing an older sheet will not pull the register meter backwards. Every daily log is kept — the operating column total above is the sum of these entries.</div></div>';
 }
 function mtParts(m) {
   const rows = [];
@@ -4509,7 +4566,7 @@ function meterLogModal(machineId, logId) {
       const raw = val("mlReading");
       if (raw === "") return "Enter the closing meter reading.";
       const reading = Number(raw);
-      if (!isFinite(reading) || reading < 0) return "Enter a valid closing meter reading.";
+      if (!isFinite(reading) || reading <= 0) return "Enter a valid closing meter reading above zero.";
       const openRaw = val("mlOpen");
       let opening = null;
       if (openRaw !== "") {
@@ -4598,9 +4655,16 @@ function syncMachineMeterFromLogs(m) {
   if (!m) return;
   const latest = latestMeterLog(m);
   if (latest) {
-    m.meter = Math.round(Number(latest.reading) * 100) / 100;
-    m.meterAt = latest.date;
-  } else {
+    const logReading = Number(latest.reading) > 0 ? Number(latest.reading) : null;
+    const register = Number(m.meter) > 0 ? Number(m.meter) : null;
+    /* An imported historical sheet must not pull the register meter backwards. */
+    if (logReading !== null && (register === null || logReading >= register)) {
+      m.meter = Math.round(logReading * 100) / 100;
+      m.meterAt = latest.date;
+    } else if (!m.meterAt) {
+      m.meterAt = latest.date;
+    }
+  } else if (!(Number(m.meter) > 0)) {
     m.meterAt = "";
   }
   m.updatedAt = nowISO();
@@ -4675,10 +4739,11 @@ function exportMeterLogsCSV(machineId) {
   const scope = machineId ? DB.machines.filter(function (m) { return m.id === machineId; }) : DB.machines;
   scope.forEach(function (m) {
     const list = meterLogRows(m.id);
+    const map = mlogUsedMap(list);
     list.forEach(function (l) {
-      const used = logUsed(l);
+      const used = map[l.id];
       rows.push([l.date, m.code, m.type, l.shift || "", l.operator || "", l.site || "", l.openReading === null || l.openReading === undefined ? "" : l.openReading,
-        l.reading, meterUnit(m), used === null ? "" : used, l.idle || 0, l.down || 0, l.work || "", l.notes || ""]);
+        l.reading, meterUnit(m), used === null || used === undefined ? "" : used, l.idle || 0, l.down || 0, l.work || "", l.notes || ""]);
     });
   });
   download("HN-Fleet-Ops-" + (machineId ? (machineById(machineId) || {}).code + "-" : "all-") + "daily-logs.csv", rows.map(function (r) { return r.map(csvCell).join(","); }).join("\r\n"), "text/csv");
@@ -6838,11 +6903,8 @@ function openDailyLogReport(machineId) {
   const usedById = {};
   list.forEach(function (m) {
     const seq = meterLogRows(m.id);
-    seq.forEach(function (l, i) {
-      let u = logUsed(l);
-      if (u === null && i > 0) u = Math.max(0, l.reading - seq[i - 1].reading);
-      usedById[l.id] = u;
-    });
+    const map = mlogUsedMap(seq);
+    seq.forEach(function (l) { const u = map[l.id]; usedById[l.id] = (u === null || u === undefined) ? null : u; });
   });
   const rows = [];
   list.forEach(function (m) {
@@ -6867,7 +6929,7 @@ function openDailyLogReport(machineId) {
       '</td><td class="num">' + (seq.length ? esc(shortDate(seq[seq.length - 1].date)) : "—") + '</td><td class="num">' + (seq.length ? esc(shortDate(seq[0].date)) : "—") +
       '</td><td class="num">' + num(sum(r, function (x) { return x.used || 0; })) + '</td><td class="num">' + num(sum(r, function (x) { return Number(x.l.idle) || 0; }), 1) + '</td><td class="num">' + num(sum(r, function (x) { return Number(x.l.down) || 0; }), 1) + "</td></tr>";
   });
-  const shown = rows.slice(0, 500);
+  const shown = rows.slice(0, 2000);
   const detail = shown.map(function (x) {
     const l = x.l, m = x.m;
     const opening = l.openReading === null || l.openReading === undefined ? "—" : meterFmt(l.openReading);
@@ -6898,9 +6960,12 @@ function exportDailyLogCSV(machineId) {
   const list = reportMachines(machineId);
   const rows = [["Date", "Machine", "Type", "Shift", "Operator", "Site", "Opening", "Closing", "Unit", "Used", "Idle h", "Downtime h", "Work performed", "Notes"]];
   list.forEach(function (m) {
-    meterLogRows(m.id).forEach(function (l) {
+    const seq = meterLogRows(m.id);
+    const map = mlogUsedMap(seq);
+    seq.forEach(function (l) {
+      const u = map[l.id];
       rows.push([l.date, m.code, m.type, l.shift || "", l.operator || "", l.site || "", l.openReading === null || l.openReading === undefined ? "" : l.openReading,
-        l.reading, meterUnit(m), logUsed(l) === null ? "" : logUsed(l), l.idle || 0, l.down || 0, l.work || "", l.notes || ""]);
+        l.reading, meterUnit(m), u === null || u === undefined ? "" : u, l.idle || 0, l.down || 0, l.work || "", l.notes || ""]);
     });
   });
   download("HN-Fleet-Ops-daily-log-" + (machineId ? (machineById(machineId) || {}).code : "all") + ".csv", rows.map(function (r) { return r.map(csvCell).join(","); }).join("\r\n"), "text/csv");
@@ -7238,7 +7303,7 @@ function openHelp() {
     '<div class="sop-sec"><div class="sop-sec-h">6 · Reports and backups</div><p class="small">The dossier button on any machine produces the printable record set, plus a CSV of the same data. Reports holds eight packages: fixed asset register, repair and maintenance cost, fleet performance, fuel, stock, maintenance, servicing and the machine dossier. Back up the JSON weekly: Drive sync inside the app, or upload the file to MEGA and restore it on another device.</p></div>' +
     '<div class="sop-sec"><div class="sop-sec-h">7 · Hosting the app for a team</div><p class="small">Host this single HTML file on GitHub Pages, Netlify or Cloudflare Pages to get one HTTPS link. For shared records, create a Supabase workspace in Administration, Cloud sync and give each site the team join code; every signed-in user then reads and writes the same workspace, with revision checks and a 60-second pull. Without a cloud workspace each browser keeps its own local database, so export the JSON backup when you need to move records between devices.</p></div>' +
     '<div class="sop-sec"><div class="sop-sec-h">8 · Roles and what each person may see</div><p class="small">A role carries two things: the tabs a person can open, and the actions they may take inside them. Start from Administrator, Fleet Manager, Operator or Viewer, then create a custom role when a job needs a narrower view. Tick only the tabs that job uses: a data entry clerk can be limited to machines, fuel, work orders and PM without seeing the dashboard or the parts store; a parts officer can be limited to the store, work orders and reports without seeing fuel. Settings and user management are separate permissions, held by the administrator. The audit log records who did what.</p></div>' +
-    '<div class="sop-sec"><div class="sop-sec-h">9 · Daily machine and operational log</div><p class="small">At every shift, or once a day for machines in use, record a daily log: opening and closing hour meter or odometer, idle and breakdown hours, the work performed and any issue. The closing reading is shown in the machine register and becomes the meter used by PM due points; a lower reading is rejected. The Daily log tab and Daily log report show shift use, idle, downtime and activity by machine. Each machine keeps its latest 24 entries in browser storage; export the CSV or print the report before old entries are replaced.</p></div>' +
+    '<div class="sop-sec"><div class="sop-sec-h">9 · Daily machine and operational log</div><p class="small">At every shift, or once a day for machines in use, record a daily log: opening and closing hour meter or odometer, idle and breakdown hours, the work performed and any issue. The closing reading is shown in the machine register and becomes the meter used by PM due points; a lower reading is rejected. The Daily log tab and Daily log report show shift use, idle, downtime and activity by machine. Every entry is kept in browser storage, so an imported sheet of any length stays complete; export the CSV or print the report for an off-device copy.</p></div>' +
     '<div class="sop-sec"><div class="sop-sec-h">10 · Reading the screen</div><p class="small">Text size is a personal control in the sidebar footer (90, 100, 110 or 120%). It is stored per browser, so a user on a small screen can enlarge the interface without changing anyone else. Print and PDF output always stays at 100%.</p></div>' +
     '<div class="sop-sec"><div class="sop-sec-h">11 · Fixed asset control</div><p class="small">Each asset carries its code, site, location detail, physical condition, named custodian and the date it was last verified at that site. Condition and operating status are separate: a machine can be Active and still be in Poor condition. Site locations and departments are managed lists under Administration, Organisation; add, rename or remove them there and every asset, store and log dropdown updates together. The Fixed asset register report reconciles the register to finance, counts assets by site, flags condition exceptions, missing custodians and assets not verified in 90 days. Follow SOP-12 for tagging, transfer, quarterly verification and disposal.</p></div>' +
     '<div class="sop-sec"><div class="sop-sec-h">12 · Vendors and maintenance cost</div><p class="small">Every vendor is a profile, not just a name: type, national or international scope, approval status, rating, lead time, latest quotation, review date and services covered. Service vendor profiles are listed below the work order table; the full list, including parts suppliers, stays in Administration. Repair vendors are selected on the work order and their external cost is recorded separately from internal labour and parts. The Repair and maintenance cost report shows spend by site and by vendor, external share, downtime and profile quality. Cost reduction initiatives are recorded in Reports with a baseline, target, owner and validated saving; SOP-13, SOP-14 and SOP-15 define the vendor review, approval and saving evidence rules.</p></div>' +
@@ -7349,27 +7414,54 @@ function importText(v) {
 function importNumber(v) {
   if (v === null || v === undefined || v === "") return null;
   if (typeof v === "number") return isFinite(v) ? v : null;
-  let s = String(v).trim().replace(/[(),]/g, function (c) { return c === "," ? "" : c; });
-  const neg = /^\s*\(/.test(String(v)) || s.charAt(0) === "-";
+  let raw = String(v).trim();
+  if (!raw) return null;
+  const neg = /^\(.*\)$/.test(raw) || raw.charAt(0) === "-";
+  /* A single comma with one or two decimals is a decimal comma (941,6), not a thousands separator. */
+  if (/^\d{1,3}(?:\.\d{3})*,\d{1,2}$/.test(raw) || /^\d+,\d{1,2}$/.test(raw)) raw = raw.replace(",", ".");
+  let s = raw.replace(/,/g, "").replace(/[()]/g, "");
   s = s.replace(/[^0-9.\-]/g, "");
   if (!s) return null;
   const n = Number(s);
   return isFinite(n) ? (neg && n > 0 ? -n : n) : null;
 }
+function isoFromParts(y, mo, d) {
+  if (!(y > 1900 && y < 2200) || !(mo >= 1 && mo <= 12) || !(d >= 1 && d <= 31)) return "";
+  return String(y) + "-" + pad2(mo) + "-" + pad2(d);
+}
 function importDate(v) {
   if (v instanceof Date && !isNaN(v)) return String(v.getFullYear()) + "-" + pad2(v.getMonth() + 1) + "-" + pad2(v.getDate());
   const s = String(v || "").trim();
   if (!s) return "";
+  /* Numbers are either an Excel serial or a year, never a day/month pair. */
+  if (/^\d{5}(?:\.\d+)?$/.test(s)) {
+    const n = Number(s);
+    if (n > 20000 && n < 80000) {
+      const dt = new Date(Date.UTC(1899, 11, 30) + Math.round(n) * 86400000);
+      if (!isNaN(dt)) return isoFromParts(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+    }
+  }
   let m = s.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})/);
-  if (m) return m[1] + "-" + pad2(Number(m[2])) + "-" + pad2(Number(m[3]));
+  if (m) return isoFromParts(Number(m[1]), Number(m[2]), Number(m[3])) || s;
   m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
   if (m) {
     let a = Number(m[1]), b = Number(m[2]), y = Number(m[3]);
     if (y < 100) y += 2000;
     let day = a, month = b;
     if (b > 12 && a <= 12) { month = a; day = b; }
-    if (day > 31 || month > 12) return s;
-    return String(y) + "-" + pad2(month) + "-" + pad2(day);
+    const iso = isoFromParts(y, month, day);
+    if (iso) return iso;
+    const alt = isoFromParts(y, day, month);
+    return alt || s;
+  }
+  /* A written month such as 20 Nov 2016 or Nov 20, 2016. */
+  if (/[A-Za-z]{3}/.test(s)) {
+    const cleaned = s.replace(/(\d)(st|nd|rd|th)/i, "$1").replace(/,/g, " ");
+    const t = Date.parse(cleaned);
+    if (!isNaN(t)) {
+      const dt = new Date(t);
+      return isoFromParts(dt.getFullYear(), dt.getMonth() + 1, dt.getDate());
+    }
   }
   return s;
 }
@@ -7502,7 +7594,7 @@ async function handleExcelFile(file) {
     const raw = await readExcelRows(file);
     const schema = IMPORT_SCHEMAS[IMPORT.kind];
     let best = -1, bestScore = 0, bestRow = 0;
-    for (let r = 0; r < Math.min(raw.length, 12); r++) {
+    for (let r = 0; r < Math.min(raw.length, 30); r++) {
       let score = 0;
       (raw[r] || []).forEach(function (cell) { if (importMatchField(IMPORT.kind, cell)) score++; });
       if (score > bestScore) { bestScore = score; best = r; }
@@ -7630,7 +7722,7 @@ function commitExcelImport() {
         const exp = importNumber(obj.expCons); if (exp !== null) m.expCons = exp;
         const power = importNumber(obj.power); if (power !== null) m.power = power;
         const pc = importNumber(obj.purchaseCost); if (pc !== null) m.purchaseCost = pc;
-        const meter = importNumber(obj.meter); if (meter !== null) m.meter = meter;
+        const meter = importNumber(obj.meter); if (meter !== null && meter > 0) m.meter = meter;
         if (!m.specs || typeof m.specs !== "object") m.specs = {};
         IMPORT.headers.forEach(function (h, i) {
           if (IMPORT.mapping[i]) return;
@@ -7645,8 +7737,9 @@ function commitExcelImport() {
         const m = (code ? findMachineByCode(code) : null) || scopedMachine;
         if (!m) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": asset code " + code + " is not on the register"); return; }
         const date = importDate(obj.date) || todayISO();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": log date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016"); return; }
         const reading = importNumber(obj.reading);
-        if (reading === null || reading < 0) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": closing meter missing or invalid"); return; }
+        if (reading === null || reading <= 0) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": closing meter missing, zero or invalid"); return; }
         const openRaw = importNumber(obj.openReading);
         const dup = DB.meterLogs.some(function (l) {
           return l.machineId === m.id && l.date === date && Math.abs(Number(l.reading) - reading) < 0.0001;
@@ -7655,7 +7748,7 @@ function commitExcelImport() {
         const idle = importNumber(obj.idle), down = importNumber(obj.down);
         DB.meterLogs.push({
           id: uid("ml"), machineId: m.id, date: date, reading: round1(reading),
-          openReading: openRaw === null || openRaw < 0 ? null : round1(openRaw),
+          openReading: openRaw === null || openRaw <= 0 ? null : round1(openRaw),
           shift: importText(obj.shift) || "Day", fuel: 0,
           idle: idle === null || idle < 0 ? 0 : Math.round(idle * 10) / 10,
           down: down === null || down < 0 ? 0 : Math.round(down * 10) / 10,
@@ -7672,6 +7765,7 @@ function commitExcelImport() {
         const liters = importNumber(obj.liters);
         if (liters === null || liters <= 0) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": litres issued missing or not a positive number"); return; }
         const date = importDate(obj.date) || todayISO();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": fuel date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016"); return; }
         const totalCost = importNumber(obj.cost);
         let price = importNumber(obj.unitPrice);
         if ((price === null || price < 0) && totalCost !== null && totalCost >= 0 && liters > 0) price = Math.round((totalCost / liters) * 100) / 100;
@@ -7700,8 +7794,8 @@ function commitExcelImport() {
     }
   });
   if (IMPORT.kind === "meters") {
-    metersTouched.forEach(function (m) { syncMachineMeterFromLogs(m); });
     if (typeof trimMeterLogs === "function") trimMeterLogs();
+    metersTouched.forEach(function (m) { syncMachineMeterFromLogs(m); });
   }
   audit("IMPORT", IMPORT.kind, fileRef, stats.created + " created, " + stats.updated + " updated, " + stats.stock + " stock changes" + (stats.skipped ? ", " + stats.skipped + " skipped" : ""));
   saveDB();
@@ -8180,6 +8274,7 @@ function wireEvents() {
 /* ============================ 41. BOOT ============================ */
 function boot() {
   DB = loadDB();
+  healMeterData();
   try { SESSION = JSON.parse(localStorage.getItem(LS_SESSION) || "null"); } catch (e) { SESSION = null; }
   applyUIScale(Number(localStorage.getItem(LS_SCALE)) || (DB.settings && DB.settings.uiScale) || 1);
   wireEvents();
