@@ -3252,20 +3252,44 @@ function machineTabHTML(m, tab, f365, c365, st) {
   "</div></div>";
 }
 function mtFuel(m) {
-  const rows = fuelLogs(m.id).slice().reverse();
+  const asc = fuelLogs(m.id);
+  const deltaMap = {};
+  asc.forEach(function (x, i) { deltaMap[x.id] = i > 0 ? x.meter - asc[i - 1].meter : null; });
+  const siteOf = function (x) { return x.site || m.site || ""; };
+  const siteF = UI.filters.flsite || "";
+  const sortF = UI.filters.flsort || "date-desc";
+  const fuelSites = Array.from(new Set(asc.map(siteOf).concat(m.site ? [m.site] : []).filter(Boolean))).sort();
+  let list = (siteF ? asc.filter(function (x) { return siteOf(x) === siteF; }) : asc.slice()).reverse();
+  const tie = function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); };
+  list.sort(function (a, b) {
+    if (sortF === "date-asc") return -tie(a, b);
+    if (sortF === "site") return siteOf(a).localeCompare(siteOf(b)) || tie(a, b);
+    if (sortF === "station") return String(a.station || "~").localeCompare(String(b.station || "~")) || tie(a, b);
+    if (sortF === "litres") return (Number(b.liters) || 0) - (Number(a.liters) || 0) || tie(a, b);
+    if (sortF === "cost") return (Number(b.cost) || 0) - (Number(a.cost) || 0) || tie(a, b);
+    return tie(a, b);
+  });
+  const rows = list;
   const f = fuelStats(m, 365);
-  return '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel ledger <span class="sub">' + num(rows.length) + " entries, newest first</span></div><span style=\"flex:1\"></span>" +
+  const siteSel = '<select class="sel" data-f="flsite" title="Show only the fuel issued at one site">' +
+    '<option value=""' + (siteF === "" ? " selected" : "") + ">Site: all sites</option>" +
+    fuelSites.map(function (s) { return '<option value="' + esc(s) + '"' + (siteF === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>";
+  const sortSel = '<select class="sel" data-f="flsort" title="Order the fuel ledger">' +
+    [["date-desc", "Date · newest first"], ["date-asc", "Date · oldest first"], ["site", "Site · A to Z"], ["station", "Station · A to Z"], ["litres", "Litres · high to low"], ["cost", "Cost · high to low"]].map(function (o) {
+      return '<option value="' + o[0] + '"' + (sortF === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
+    }).join("") + "</select>";
+  return '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel ledger <span class="sub">' + num(rows.length) + " entries" + (siteF ? " at " + esc(siteF) : "") + " · " + (sortF === "date-asc" ? "oldest first" : "newest first") + "</span></div><span style=\"flex:1\"></span>" +
+    siteSel + sortSel +
     '<button class="btn btn-sm" data-act="export-fuel">' + ic("download") + " CSV</button></div>" +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:12%"></colgroup>' +
-    '<thead><tr><th>Date</th><th class="num">Litres</th><th class="num">Price/L</th><th class="num">Cost</th><th class="num">Meter</th><th class="num">Δ meter</th><th class="num">Rate</th><th>Station</th><th>Invoice</th></tr></thead><tbody>' +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:10%"><col style="width:8%"><col style="width:8%"><col style="width:9%"><col style="width:8%"><col style="width:7%"><col style="width:7%"><col style="width:14%"><col style="width:15%"><col style="width:14%"></colgroup>' +
+    '<thead><tr><th>Date</th><th class="num">Litres</th><th class="num">Price/L</th><th class="num">Cost</th><th class="num">Meter</th><th class="num">Δ meter</th><th class="num">Rate</th><th>Station</th><th>Site</th><th>Invoice</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (x, i) {
-      const prev = rows[i + 1];
-      const d = prev ? x.meter - prev.meter : null;
+      const d = deltaMap[x.id];
       return "<tr><td>" + esc(x.date) + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.unitPrice, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
-        '<td class="num">' + meterFmt(x.meter) + '</td><td class="num">' + (d === null ? "—" : num(d)) + '</td><td class="num">' + (d && d > 0 ? num(x.liters / d, 2) : "—") + "</td>" +
-        '<td class="small trunc">' + esc(x.station) + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
-    }).join("") : '<tr><td colspan="9" class="tbl-empty">No fuel recorded against this machine.</td></tr>') +
-    "</tbody><tfoot><tr><td>Total 12 mo</td><td class=\"num\">" + num(f.liters) + '</td><td class="num">' + (f.avgPrice ? num(f.avgPrice, 1) : "—") + '</td><td class="num">' + num(f.cost) + '</td><td colspan="2" class="num">' + (f.cons ? num(f.cons, 2) + " " + fuelRateText(m) : "—") + '</td><td colspan="3" class="num">' + (f.cons ? (f.variance > 0 ? "+" : "") + num(f.variance, 1) + "% vs standard" : "") + "</td></tr></tfoot></table></div>" +
+        '<td class="num">' + meterFmt(x.meter) + '</td><td class="num">' + (d === null || d === undefined ? "—" : num(d)) + '</td><td class="num">' + (d && d > 0 ? num(x.liters / d, 2) : "—") + "</td>" +
+        '<td class="small trunc">' + esc(x.station) + '</td><td class="small trunc" title="' + esc(siteOf(x)) + '">' + esc(siteOf(x) || "—") + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
+    }).join("") : '<tr><td colspan="10" class="tbl-empty">' + (siteF ? "No fuel issued at " + esc(siteF) + " for this machine. Choose Site: all sites to see every issue." : "No fuel recorded against this machine.") + "</td></tr>") +
+    "</tbody><tfoot><tr><td>Total 12 mo</td><td class=\"num\">" + num(f.liters) + '</td><td class="num">' + (f.avgPrice ? num(f.avgPrice, 1) : "—") + '</td><td class="num">' + num(f.cost) + '</td><td colspan="2" class="num">' + (f.cons ? num(f.cons, 2) + " " + fuelRateText(m) : "—") + '</td><td colspan="4" class="num">' + (f.cons ? (f.variance > 0 ? "+" : "") + num(f.variance, 1) + "% vs standard" : "") + "</td></tr></tfoot></table></div>" +
     '<div class="panel-foot">Variance beyond 15% is flagged on the Fuel log view for investigation.</div></div>';
 }
 function lastServiceRecord(m) {
@@ -3331,11 +3355,14 @@ function sortMeterLogs(list, mode, machineOf) {
 function mtLogs(m) {
   const asc = meterLogRows(m.id);
   const usedMap = mlogUsedMap(asc);
-  const rows = sortMeterLogs(asc.map(function (l) {
+  const siteOf = function (l) { return l.site || m.site || ""; };
+  const siteF = UI.filters.msite || "";
+  const ascView = siteF ? asc.filter(function (l) { return siteOf(l) === siteF; }) : asc;
+  const rows = sortMeterLogs(ascView.map(function (l) {
     const c = {};
     Object.keys(l).forEach(function (k) { c[k] = l[k]; });
     c.__used = usedMap[l.id] === null ? 0 : usedMap[l.id];
-    c.__site = l.site || m.site;
+    c.__site = siteOf(l);
     return c;
   }), MLOG_SORT.machine);
   const latest = latestMeterLog(m);
@@ -3346,14 +3373,18 @@ function mtLogs(m) {
   const loggedUse = sum(rows, function (l) { const u = usedMap[l.id]; return u === null || u === undefined ? 0 : u; });
   const idle = sum(rows, function (l) { return Number(l.idle) || 0; });
   const down = sum(rows, function (l) { return Number(l.down) || 0; });
-  const viewUse = sum(asc, function (l) { const u = usedMap[l.id]; return u === null ? 0 : u; });
+  const viewUse = sum(ascView, function (l) { const u = usedMap[l.id]; return u === null ? 0 : u; });
   /* A stored opening of zero on a later entry came from a blank sheet cell; show it as unknown. */
   const zeroOpen = {};
   asc.forEach(function (l, i) { if (i > 0 && Number(l.openReading) === 0) zeroOpen[l.id] = 1; });
   const daySet = {};
-  asc.forEach(function (l) { daySet[l.date] = 1; });
+  ascView.forEach(function (l) { daySet[l.date] = 1; });
   const dayCount = Object.keys(daySet).length;
   const perDay = dayCount ? viewUse / dayCount : 0;
+  const mlogSites = Array.from(new Set(asc.map(siteOf).concat(m.site ? [m.site] : []).filter(Boolean))).sort();
+  const mlogSiteSel = '<select class="sel" data-f="msite" title="Show only the entries recorded at one site">' +
+    '<option value=""' + (siteF === "" ? " selected" : "") + ">Site: all sites</option>" +
+    mlogSites.map(function (s) { return '<option value="' + esc(s) + '"' + (siteF === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>";
   return '<div class="kpi-strip eight">' +
       '<div class="kpi"><div class="kpi-label">Latest logged reading</div><div class="kpi-value">' + meterFmt(meterNow) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (latest ? "daily log · " + esc(latest.date) : "no daily log yet") + "</div></div>" +
       '<div class="kpi"><div class="kpi-label">Since last service</div><div class="kpi-value">' + (since === null ? "—" : meterFmt(since)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (last ? esc(last.wo) + " · " + esc(last.date) : "no closed work order") + "</div></div>" +
@@ -3364,7 +3395,7 @@ function mtLogs(m) {
       '<div class="kpi"><div class="kpi-label">Idle hours</div><div class="kpi-value">' + num(idle, 1) + '<span class="tiny muted"> h</span></div><div class="kpi-note">running without work</div></div>' +
       '<div class="kpi"><div class="kpi-label">Breakdown hours</div><div class="kpi-value">' + num(down, 1) + '<span class="tiny muted"> h</span></div><div class="kpi-note">lost on these shifts</div></div>' +
     "</div>" +
-    '<div class="panel"><div class="panel-head"><div class="panel-title">Daily machine log <span class="sub">' + num(rows.length) + " entries</span></div><span style=\"flex:1\"></span>" +
+    '<div class="panel"><div class="panel-head"><div class="panel-title">Daily machine log <span class="sub">' + num(rows.length) + " entries" + (siteF ? " at " + esc(siteF) : "") + "</span></div><span style=\"flex:1\"></span>" +
       (can("dataWrite") ? '<button class="btn btn-sm btn-primary" data-act="meter-log" data-id="' + m.id + '">' + ic("gauge") + " Add daily log</button>" : "") +
       '<button class="btn btn-sm" data-act="daily-log-report" data-id="' + m.id + '">' + ic("book") + " Daily log report</button>" +
       '<button class="btn btn-sm" data-act="export-meter-logs" data-id="' + m.id + '">' + ic("download") + " CSV</button>" +
@@ -3373,21 +3404,23 @@ function mtLogs(m) {
     '<div class="filter-bar" style="border-bottom:1px solid var(--line-2)">' +
       '<span class="tiny muted" style="font-weight:600;letter-spacing:.06em">SORT</span>' +
       mlogSortSelect("mlogSortM", "machine", MLOG_SORT.machine) +
+      mlogSiteSel +
       '<span style="flex:1"></span>' +
       '<span class="small muted">' + (meterUnit(m) === "km" ? "Distance" : "Operating hours") + ' in view · <b>' + num(viewUse, 1) + " " + meterUnit(m) +
-        '</b> over ' + num(dayCount) + " " + (dayCount === 1 ? "day" : "days") + ' · <b>' + num(perDay, 1) + " " + meterUnit(m) + "/day</b></span></div>" +
+        '</b> over ' + num(dayCount) + " " + (dayCount === 1 ? "day" : "days") + ' · <b>' + num(perDay, 1) + " " + meterUnit(m) + "/day</b>" +
+        (siteF ? ' · <b>' + esc(siteF) + "</b>" : "") + '</span></div>' +
     bulkBar("mlog", rows.map(function (l) { return l.id; }), { edit: can("dataWrite"), del: can("del"), from: "machine" }) +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:11%"><col style="width:6%"><col style="width:12%"><col style="width:9%"><col style="width:9%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:21%"><col style="width:10%"></colgroup>' +
-    '<thead><tr>' + selHead("mlog", rows.map(function (l) { return l.id; })) + '<th>Date</th><th>Shift</th><th>Operator</th><th class="num">Opening</th><th class="num">Closing</th><th class="num">' + (meterUnit(m) === "km" ? "Distance" : "Operating") + '</th><th class="num">Idle</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:3%"><col style="width:10%"><col style="width:5%"><col style="width:10%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:5%"><col style="width:5%"><col style="width:9%"><col style="width:20%"><col style="width:9%"></colgroup>' +
+    '<thead><tr>' + selHead("mlog", rows.map(function (l) { return l.id; })) + '<th>Date</th><th>Shift</th><th>Operator</th><th class="num">Opening</th><th class="num">Closing</th><th class="num">' + (meterUnit(m) === "km" ? "Distance" : "Operating") + '</th><th class="num">Idle</th><th class="num">Down</th><th>Site</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (l, i) {
       const used = usedMap[l.id];
       return '<tr' + (selHas("mlog", l.id) ? ' class="selrow"' : "") + ">" + selCell("mlog", l.id) + "<td>" + esc(l.date) + '</td><td class="small">' + esc(l.shift || "—") + '</td><td class="small trunc">' + esc(l.operator || "—") +
         '</td><td class="num">' + (l.openReading === null || l.openReading === undefined || zeroOpen[l.id] ? "—" : meterFmt(l.openReading)) + '</td><td class="num">' + meterFmt(l.reading) + " " + meterUnit(m) +
         '</td><td class="num">' + (used === null ? "—" : meterFmt(used) + " " + meterUnit(m)) + '</td><td class="num">' + num(l.idle || 0, 1) +
-        '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
+        '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small trunc" title="' + esc(siteOf(l)) + '">' + esc(siteOf(l) || "—") + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-meter-log" data-id="' + l.id + '" title="Edit this daily log">' + ic("edit") + "</button> " : "") +
         (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '" title="Delete this daily log">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
-    }).join("") : '<tr><td colspan="11" class="tbl-empty">No daily entries for this machine. Log the shift to start the history.</td></tr>') +
+    }).join("") : '<tr><td colspan="12" class="tbl-empty">' + (siteF ? "No daily entry at " + esc(siteF) + " for this machine. Choose Site: all sites to see every entry." : "No daily entries for this machine. Log the shift to start the history.") + "</td></tr>") +
     "</tbody></table></div>" +
     '<div class="panel-foot">Opening and closing readings give the shift use — the operating hours for that day; idle and breakdown hours come from the same entry. The latest closing reading drives the machine dashboard, PM due points and the register, and importing an older sheet will not pull the register meter backwards. Every daily log is kept — the operating column total above is the sum of these entries.</div></div>';
 }
@@ -3494,10 +3527,11 @@ function viewFuel() {
   const f = UI.filters;
   const days = Number(f.days || 90);
   const from = daysAgo(days);
-  const rows = DB.fuel.filter(function (x) { return x.date >= from; }).slice();
   const fsort = f.fsort || "date-desc";
+  const fsite = f.fsite || "";
   const fCode = function (x) { return ((machineById(x.machineId) || {}).code) || ""; };
   const fSite = function (x) { return x.site || ((machineById(x.machineId) || {}).site) || ""; };
+  const rows = DB.fuel.filter(function (x) { return x.date >= from && (!fsite || fSite(x) === fsite); }).slice();
   rows.sort(function (a, b) {
     const tie = a.date < b.date ? 1 : (a.date > b.date ? -1 : 0);
     if (fsort === "date-asc") return -tie;
@@ -3535,19 +3569,21 @@ function viewFuel() {
       '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel spend by month</div><span style="flex:1"></span>' +
         '<select class="sel" data-f="days">' + opt(30, days) + opt(90, days) + opt(365, days) + "</select></div>" +
         '<div class="panel-body">' + svgBar(series, { height: 170, label: "Fuel spend" }) + "</div></div>" +
-      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + expenses(rows.length, days) + "</span></div><span style=\"flex:1\"></span>" +
+      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + expenses(rows.length, days) + (fsite ? " · " + esc(fsite) : "") + "</span></div><span style=\"flex:1\"></span>" +
+        '<select class="sel" data-f="fsite" title="Show only the fuel issued at one site">' + '<option value=""' + (fsite === "" ? " selected" : "") + ">Site: all sites</option>" +
+          (DB.settings.sites || []).slice().sort().map(function (s) { return '<option value="' + esc(s) + '"' + (fsite === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>" +
         '<select class="sel" data-f="fsort">' + [["date-desc", "Date · newest first"], ["date-asc", "Date · oldest first"], ["site", "Site · A to Z"], ["code", "Machine code · A to Z"], ["station", "Fuel station · A to Z"], ["litres", "Litres · high to low"], ["cost", "Cost · high to low"]].map(function (o) {
           return '<option value="' + o[0] + '"' + (fsort === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
         }).join("") + "</select></div>" +
         bulkBar("fuel", rows.slice(0, 60).map(function (x) { return x.id; }), { edit: can("dataWrite"), del: can("del") }) +
-        '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:11%"><col style="width:11%"><col style="width:18%"><col style="width:10%"><col style="width:11%"><col style="width:11%"><col style="width:14%"><col style="width:12%"></colgroup>' +
-        '<thead><tr>' + selHead("fuel", rows.slice(0, 60).map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Type / model</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th></tr></thead><tbody>' +
+        '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:11%"><col style="width:11%"><col style="width:15%"><col style="width:10%"><col style="width:11%"><col style="width:11%"><col style="width:14%"><col style="width:15%"></colgroup>' +
+        '<thead><tr>' + selHead("fuel", rows.slice(0, 60).map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Site</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th></tr></thead><tbody>' +
         (rows.length ? rows.slice(0, 60).map(function (x) {
           const m = machineById(x.machineId) || {};
-          return '<tr class="row-link' + (selHas("fuel", x.id) ? " selrow" : "") + '" data-machine="' + x.machineId + '">' + selCell("fuel", x.id) + '<td class="small">' + esc(x.date) + '</td><td class="cell-code">' + esc(m.code || "—") + "</td>" +
-            '<td class="small trunc">' + esc(m.type || "") + " " + esc(m.model || "") + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
+          return '<tr class="row-link' + (selHas("fuel", x.id) ? " selrow" : "") + '" data-machine="' + x.machineId + '">' + selCell("fuel", x.id) + '<td class="small">' + esc(x.date) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(m.type || "") + "</div></td>" +
+            '<td class="small trunc" title="' + esc(fSite(x)) + '">' + esc(fSite(x) || "—") + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
             '<td class="num">' + meterFmt(x.meter) + '</td><td class="small trunc">' + esc(x.station) + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
-        }).join("") : '<tr><td colspan="9" class="tbl-empty">No fuel entries in this period.</td></tr>') +
+        }).join("") : '<tr><td colspan="9" class="tbl-empty">' + (fsite ? "No fuel issued at " + esc(fsite) + " in this period. Choose Site: all sites." : "No fuel entries in this period.") + "</td></tr>") +
         "</tbody></table></div>" + (rows.length > 60 ? '<div class="panel-foot">Showing the newest 60 of ' + num(rows.length) + " entries. Export CSV for the full ledger.</div>" : "") + "</div>" +
     "</div><div class=\"dash-col\">" +
       '<div class="panel"><div class="panel-head"><div class="panel-title">Consumption alarms <span class="sub">investigate first</span></div></div>' +
@@ -4709,10 +4745,16 @@ function fleetMeterLogRows() {
 }
 function openMeterLogs() {
   const all = fleetMeterLogRows();
-  const rows = sortMeterLogs(all, MLOG_SORT.fleet, function (l) { return l.__code; }).slice(0, 250);
+  const siteF = UI.filters.fmsite || "";
+  const pool = siteF ? all.filter(function (l) { return (l.__site || "") === siteF; }) : all;
+  const rows = sortMeterLogs(pool, MLOG_SORT.fleet, function (l) { return l.__code; }).slice(0, 250);
+  const fleetSites = Array.from(new Set(all.map(function (l) { return l.__site; }).filter(Boolean))).sort();
   const body = '<div class="filter-bar" style="border-bottom:1px solid var(--line-2)">' +
       mlogSortSelect("mlogSortF", "fleet", MLOG_SORT.fleet) +
-      '<div class="small muted" style="flex:1">Newest 250 operational entries across the fleet. Opening and closing readings, shift use, idle and downtime sit in one record.</div>' +
+      '<select class="sel" data-f="fmsite" title="Show only the entries recorded at one site">' +
+        '<option value=""' + (siteF === "" ? " selected" : "") + ">Site: all sites</option>" +
+        fleetSites.map(function (s) { return '<option value="' + esc(s) + '"' + (siteF === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>" +
+      '<div class="small muted" style="flex:1">' + (siteF ? esc(siteF) + " · " : "") + "Newest " + num(rows.length) + " operational entries. Opening and closing readings, shift use, idle and downtime sit in one record.</div>" +
       (can("dataWrite") ? '<button class="btn btn-sm btn-primary" data-act="meter-log">' + ic("gauge") + " Add daily log</button>" : "") +
       '<button class="btn btn-sm" data-act="daily-log-report">' + ic("book") + " Daily log report</button>" +
       '<button class="btn btn-sm" data-act="export-meter-logs">' + ic("download") + " Export CSV</button>" +
@@ -8220,7 +8262,12 @@ function wireEvents() {
     const el = e.target;
     if (!el || !el.getAttribute) return;
     const key = el.getAttribute("data-f");
-    if (key) { setFilter(key, el); rerenderView(); return; }
+    if (key) {
+      setFilter(key, el);
+      if (key === "fmsite") { openMeterLogs(); return; }
+      rerenderView();
+      return;
+    }
     const msort = el.getAttribute("data-mlog-sort");
     if (msort) {
       MLOG_SORT[msort === "fleet" ? "fleet" : "machine"] = el.value;
