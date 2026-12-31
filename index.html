@@ -3350,15 +3350,18 @@ function mtFuel(m) {
     '<button class="btn btn-sm" data-act="export-fuel">' + ic("download") + " CSV</button>" +
     (can("dataWrite") ? '<button class="btn btn-sm" data-act="import-fuel-excel" data-id="' + m.id + '">' + ic("upload") + " Import</button>" : "") +
     '<button class="btn btn-sm" data-act="excel-template" data-kind="fuel" data-id="' + m.id + '">Template</button></div>' +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:10%"><col style="width:8%"><col style="width:8%"><col style="width:9%"><col style="width:8%"><col style="width:7%"><col style="width:7%"><col style="width:14%"><col style="width:15%"><col style="width:14%"></colgroup>' +
-    '<thead><tr><th>Date</th><th class="num">Litres</th><th class="num">Price/L</th><th class="num">Cost</th><th class="num">Meter</th><th class="num">Δ meter</th><th class="num">Rate</th><th>Station</th><th>Site</th><th>Invoice</th></tr></thead><tbody>' +
+    bulkBar("fuel", rows.map(function (x) { return x.id; }), { edit: can("dataWrite"), del: can("del"), from: "machine" }) +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:3%"><col style="width:11%"><col style="width:8%"><col style="width:7%"><col style="width:8%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:11%"><col style="width:11%"><col style="width:13%"><col style="width:8%"></colgroup>' +
+    '<thead><tr>' + selHead("fuel", rows.map(function (x) { return x.id; })) + '<th>Date</th><th class="num">Litres</th><th class="num">Price/L</th><th class="num">Cost</th><th class="num">Meter</th><th class="num">Δ meter</th><th class="num">Rate</th><th>Station</th><th>Site</th><th>Invoice</th><th class="num">Actions</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (x, i) {
       const d = deltaMap[x.id];
-      return "<tr><td>" + esc(x.date) + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.unitPrice, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
+      return "<tr" + (selHas("fuel", x.id) ? ' class="selrow"' : "") + ">" + selCell("fuel", x.id) + '<td class="small nowrap">' + esc(x.date) + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.unitPrice, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
         '<td class="num">' + meterFmt(x.meter) + '</td><td class="num">' + (d === null || d === undefined ? "—" : num(d)) + '</td><td class="num">' + (d && d > 0 ? num(x.liters / d, 2) : "—") + "</td>" +
-        '<td class="small trunc">' + esc(x.station) + '</td><td class="small trunc" title="' + esc(siteOf(x)) + '">' + esc(siteOf(x) || "—") + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
-    }).join("") : '<tr><td colspan="10" class="tbl-empty">' + (siteF ? "No fuel issued at " + esc(siteF) + " for this machine. Choose Site: all sites to see every issue." : "No fuel recorded against this machine.") + "</td></tr>") +
-    "</tbody><tfoot><tr><td>Total 12 mo</td><td class=\"num\">" + num(f.liters) + '</td><td class="num">' + (f.avgPrice ? num(f.avgPrice, 1) : "—") + '</td><td class="num">' + num(f.cost) + '</td><td colspan="2" class="num">' + (f.cons ? num(f.cons, 2) + " " + fuelRateText(m) : "—") + '</td><td colspan="4" class="num">' + (f.cons ? (f.variance > 0 ? "+" : "") + num(f.variance, 1) + "% vs standard" : "") + "</td></tr></tfoot></table></div>" +
+        '<td class="small trunc" title="' + esc(x.station) + '">' + esc(x.station) + '</td><td class="small trunc" title="' + esc(siteOf(x)) + '">' + esc(siteOf(x) || "—") + '</td><td class="small mono nowrap">' + esc(x.invoice) + "</td>" +
+        '<td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-fuel" data-id="' + x.id + '" title="Edit this fuel entry">' + ic("edit") + "</button> " : "") +
+        (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-fuel" data-id="' + x.id + '" title="Delete this fuel entry">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
+    }).join("") : '<tr><td colspan="12" class="tbl-empty">' + (siteF ? "No fuel issued at " + esc(siteF) + " for this machine. Choose Site: all sites to see every issue." : "No fuel recorded against this machine.") + "</td></tr>") +
+    "</tbody><tfoot><tr><td></td><td>Total 12 mo</td><td class=\"num\">" + num(f.liters) + '</td><td class="num">' + (f.avgPrice ? num(f.avgPrice, 1) : "—") + '</td><td class="num">' + num(f.cost) + '</td><td colspan="2" class="num">' + (f.cons ? num(f.cons, 2) + " " + fuelRateText(m) : "—") + '</td><td colspan="4" class="num">' + (f.cons ? (f.variance > 0 ? "+" : "") + num(f.variance, 1) + "% vs standard" : "") + "</td><td></td></tr></tfoot></table></div>" +
     '<div class="panel-foot">Variance beyond 15% is flagged on the Fuel log view for investigation.</div></div>';
 }
 function lastServiceRecord(m) {
@@ -3670,14 +3673,16 @@ function viewFuel() {
           return '<option value="' + o[0] + '"' + (fsort === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
         }).join("") + "</select></div>" +
         bulkBar("fuel", rows.slice(0, 60).map(function (x) { return x.id; }), { edit: can("dataWrite"), del: can("del") }) +
-        '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:2%"><col style="width:11%"><col style="width:11%"><col style="width:15%"><col style="width:10%"><col style="width:11%"><col style="width:11%"><col style="width:14%"><col style="width:15%"></colgroup>' +
-        '<thead><tr>' + selHead("fuel", rows.slice(0, 60).map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Site</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th></tr></thead><tbody>' +
+        '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:3%"><col style="width:9%"><col style="width:11%"><col style="width:14%"><col style="width:9%"><col style="width:9%"><col style="width:9%"><col style="width:13%"><col style="width:12%"><col style="width:11%"></colgroup>' +
+        '<thead><tr>' + selHead("fuel", rows.slice(0, 60).map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Site</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th><th class="num">Actions</th></tr></thead><tbody>' +
         (rows.length ? rows.slice(0, 60).map(function (x) {
           const m = machineById(x.machineId) || {};
-          return '<tr class="row-link' + (selHas("fuel", x.id) ? " selrow" : "") + '" data-machine="' + x.machineId + '">' + selCell("fuel", x.id) + '<td class="small">' + esc(x.date) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(m.type || "") + "</div></td>" +
+          return '<tr class="row-link' + (selHas("fuel", x.id) ? " selrow" : "") + '" data-machine="' + x.machineId + '">' + selCell("fuel", x.id) + '<td class="small nowrap">' + esc(x.date) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(m.type || "") + "</div></td>" +
             '<td class="small trunc" title="' + esc(fSite(x)) + '">' + esc(fSite(x) || "—") + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
-            '<td class="num">' + meterFmt(x.meter) + '</td><td class="small trunc">' + esc(x.station) + '</td><td class="small mono">' + esc(x.invoice) + "</td></tr>";
-        }).join("") : '<tr><td colspan="9" class="tbl-empty">' + (fsite ? "No fuel issued at " + esc(fsite) + " in this period. Choose Site: all sites." : "No fuel entries in this period.") + "</td></tr>") +
+            '<td class="num">' + meterFmt(x.meter) + '</td><td class="small trunc" title="' + esc(x.station) + '">' + esc(x.station) + '</td><td class="small mono nowrap">' + esc(x.invoice) + "</td>" +
+            '<td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-fuel" data-id="' + x.id + '" title="Edit this fuel entry">' + ic("edit") + "</button> " : "") +
+            (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-fuel" data-id="' + x.id + '" title="Delete this fuel entry">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
+        }).join("") : '<tr><td colspan="10" class="tbl-empty">' + (fsite ? "No fuel issued at " + esc(fsite) + " in this period. Choose Site: all sites." : "No fuel entries in this period.") + "</td></tr>") +
         "</tbody></table></div>" + (rows.length > 60 ? '<div class="panel-foot">Showing the newest 60 of ' + num(rows.length) + " entries. Export CSV for the full ledger.</div>" : "") + "</div>" +
     "</div><div class=\"dash-col\">" +
       '<div class="panel"><div class="panel-head"><div class="panel-title">Consumption alarms <span class="sub">investigate first</span></div></div>' +
@@ -4888,6 +4893,21 @@ function removeMeterLog(id) {
   render();
   toast("Daily log deleted.", "ok");
 }
+function removeFuelEntry(id) {
+  if (!can("del")) { toast("Your role cannot delete fuel entries.", "err"); return; }
+  const x = DB.fuel.find(function (y) { return y.id === id; });
+  if (!x) { toast("Fuel entry not found.", "err"); return; }
+  const m = machineById(x.machineId);
+  if (!window.confirm("Delete the fuel issue of " + num(x.liters, 1) + " L dated " + x.date + " for " + (m ? m.code : "this machine") +
+      "?\n\nConsumption figures for that machine are recalculated from the remaining entries. This cannot be undone.")) return;
+  DB.fuel = DB.fuel.filter(function (y) { return y.id !== id; });
+  UI.selStore.fuel = selIds("fuel").filter(function (v) { return v !== id; });
+  audit("DELETE", "fuel", x.machineId, "Deleted fuel issue " + x.date + " · " + num(x.liters, 1) + " L");
+  closeModal();
+  saveDB();
+  render();
+  toast("Fuel entry deleted.", "ok");
+}
 function fleetMeterLogRows() {
   const all = [];
   DB.machines.forEach(function (m) {
@@ -5068,21 +5088,24 @@ function machineModal(id) {
 }
 
 /* ============================ 28. CRUD: FUEL ============================ */
-function fuelModal(machineId) {
+function fuelModal(machineId, editId) {
   if (!DB.machines.length) { toast("Add a machine to the register first.", "err"); return; }
+  const ed = editId ? DB.fuel.find(function (x) { return x.id === editId; }) : null;
+  const startMachine = ed ? ed.machineId : (machineId || (DB.machines[0] || {}).id);
   const body = '<div class="form-grid">' +
-    fsel("fMachine", "Machine", machineOptions(), machineId || (DB.machines[0] || {}).id, true) +
-    fld("fDate", "Date", todayISO(), "date") +
-    fld("fLiters", "Litres issued", "", "number", "From the pump or bowser meter", ' step="0.1"') +
-    fld("fPrice", "Price per litre", DB.settings.defaultFuelPrice, "number", "", ' step="0.1"') +
-    fld("fMeter", "Odometer / hour meter at refuel", "", "number", "Used only for fuel consumption in reports. It does not change the machine dashboard meter.", ' step="0.1"') +
-    fld("fStation", "Station", FUEL_STATIONS[0]) +
-    fldList("fOperator", "Operator", (machineById(machineId || "") || {}).operator || (operatorList()[0] || ""), operatorList(), "Who issued the fuel. Type any name or pick from the list.") +
-    fld("fInvoice", "Invoice / requisition", "") +
-    fta("fNotes", "Notes", "", 2, true) +
-    "</div>";
+    fsel("fMachine", "Machine", machineOptions(), startMachine, true) +
+    fld("fDate", "Date", ed ? ed.date : todayISO(), "date") +
+    fld("fLiters", "Litres issued", ed ? ed.liters : "", "number", "From the pump or bowser meter", ' step="0.1"') +
+    fld("fPrice", "Price per litre", ed ? ed.unitPrice : DB.settings.defaultFuelPrice, "number", "", ' step="0.1"') +
+    fld("fMeter", "Odometer / hour meter at refuel", ed ? ed.meter : "", "number", "Used only for fuel consumption in reports. It does not change the machine dashboard meter.", ' step="0.1"') +
+    fld("fStation", "Station", ed ? ed.station : FUEL_STATIONS[0]) +
+    fldList("fOperator", "Operator", ed ? ed.operator : ((machineById(startMachine) || {}).operator || (operatorList()[0] || "")), operatorList(), "Who issued the fuel. Type any name or pick from the list.") +
+    fld("fInvoice", "Invoice / requisition", ed ? ed.invoice : "") +
+    fta("fNotes", "Notes", ed ? ed.notes : "", 2, true) +
+    "</div>" + (ed ? '<div class="hint">Editing entry <b>' + esc(ed.invoice || ed.id) + "</b> of " + esc((machineById(ed.machineId) || {}).code || "") + ". The machine dashboard meter is driven by the daily logs, so this change only affects the fuel ledger and consumption figures.</div>" : "");
   openModal({
-    title: "Log fuel issue", wide: true, body: body, saveLabel: "Record fuel",
+    title: ed ? "Edit fuel issue · " + ((machineById(ed.machineId) || {}).code || "") : "Log fuel issue", wide: true, body: body,
+    saveLabel: ed ? "Save changes" : "Record fuel",
     onSave: function () {
       if (!can("dataWrite")) return "Your role cannot record fuel.";
       const mid = val("fMachine");
@@ -5093,16 +5116,26 @@ function fuelModal(machineId) {
       if (!meter || meter <= 0) return "Enter the odometer or hour meter reading at refuel.";
       const date = val("fDate") || todayISO();
       if (date < daysAgo(3650)) return "Date looks wrong.";
-      const prior = fuelLogs(m.id).filter(function (f) { return f.date <= date; }).slice(-1)[0];
+      const prior = fuelLogs(m.id).filter(function (f) { return f.date <= date && (!ed || f.id !== ed.id); }).slice(-1)[0];
       if (prior && meter < prior.meter) return "Meter reading is below the previous fuel record of " + meterFmt(prior.meter) + ". Check the entry.";
-      DB.fuel.push({
-        id: uid("f"), machineId: mid, date: date, liters: liters, unitPrice: price || 0,
-        cost: Math.round(liters * (price || 0)), meter: meter,
-        station: val("fStation"), operator: val("fOperator"), invoice: val("fInvoice"), notes: val("fNotes"), site: m.site
-      });
-      m.updatedAt = nowISO();
-      audit("CREATE", "fuel", mid, num(liters, 1) + " L to " + m.code + " at " + meter);
-      toast("Fuel recorded for " + m.code, "ok");
+      if (ed) {
+        ed.machineId = mid; ed.date = date; ed.liters = liters; ed.unitPrice = price || 0;
+        ed.cost = Math.round(liters * (price || 0)); ed.meter = meter;
+        ed.station = val("fStation"); ed.operator = val("fOperator"); ed.invoice = val("fInvoice");
+        ed.notes = val("fNotes"); ed.site = m.site; ed.updatedAt = nowISO();
+        m.updatedAt = nowISO();
+        audit("UPDATE", "fuel", mid, "Edited fuel issue " + num(liters, 1) + " L on " + m.code + " at " + meter);
+        toast("Fuel entry updated for " + m.code, "ok");
+      } else {
+        DB.fuel.push({
+          id: uid("f"), machineId: mid, date: date, liters: liters, unitPrice: price || 0,
+          cost: Math.round(liters * (price || 0)), meter: meter,
+          station: val("fStation"), operator: val("fOperator"), invoice: val("fInvoice"), notes: val("fNotes"), site: m.site
+        });
+        m.updatedAt = nowISO();
+        audit("CREATE", "fuel", mid, num(liters, 1) + " L to " + m.code + " at " + meter);
+        toast("Fuel recorded for " + m.code, "ok");
+      }
     }
   });
   const fm = document.getElementById("fMachine");
@@ -8120,6 +8153,14 @@ function handleAction(act, el, id) {
     case "service-report": openServiceReport(id || ""); return;
     case "daily-log-report": openDailyLogReport(id || ""); return;
     case "add-fuel": fuelModal(id); return;
+    case "edit-fuel": {
+      const fx = DB.fuel.find(function (x) { return x.id === id; });
+      if (!fx) { toast("Fuel entry not found.", "err"); return; }
+      if (!can("dataWrite")) { toast("Your role cannot edit fuel entries.", "err"); return; }
+      fuelModal("", fx.id);
+      return;
+    }
+    case "del-fuel": removeFuelEntry(id || ""); return;
     case "export-fuel": exportFuel(); return;
     case "fleet-fuel-report": openFuelReport(); return;
     case "add-part": partModal(""); return;
