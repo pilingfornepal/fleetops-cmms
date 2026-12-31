@@ -586,7 +586,9 @@ function num(v, d) {
 }
 function meterFmt(v) { return num(v, 1); }
 function round1(v) {
-  const n = Number(v);
+  /* Accept a number or numeric text such as "3,571.0" so a spreadsheet formatted cell
+     cannot be turned into zero (and later treated as a ghost reading) on load. */
+  const n = (typeof v === "number") ? v : Number(String(v === null || v === undefined ? "" : v).replace(/[\s,]/g, ""));
   if (v === null || v === undefined || v === "" || !isFinite(n)) return 0;
   return Math.round(n * 10) / 10;
 }
@@ -2183,16 +2185,29 @@ function meterUsage(m, days) {
   let start = meterAt(m, from);
   if (!start && rows.length > 1) start = rows[0];
   if (!start || start.id === latest.id) return { dist: null, perDay: null, latest: latest };
-  const dist = Math.max(0, latest.reading - start.reading);
+  const endN = meterNum(latest.reading), startN = meterNum(start.reading);
+  if (endN === null || startN === null) return { dist: null, perDay: null, latest: latest };
+  const dist = Math.max(0, endN - startN);
   const span = Math.max(1, dayDiff(latest.date, start.date));
   return { dist: dist, perDay: dist / span, latest: latest, start: start };
 }
 function meterUnit(m) { return m.meterType === "KM" ? "km" : "h"; }
+/* A meter reading can arrive as a number, as a string from an older sheet, or as "3,571.0".
+   Normalise it once here so one odd cell cannot blank out the operating hours of the entries after it. */
+function meterNum(v) {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  const s = String(v).trim().replace(/[\s,]/g, "");
+  if (!s) return null;
+  const n = Number(s);
+  return isFinite(n) ? n : null;
+}
 function logUsed(l) {
-  if (!l || l.openReading === null || l.openReading === undefined || l.openReading === "") return null;
-  const n = Number(l.openReading);
-  if (!isFinite(n)) return null;
-  return Math.max(0, Number(l.reading) - n);
+  if (!l) return null;
+  const open = meterNum(l.openReading);
+  const close = meterNum(l.reading);
+  if (open === null || close === null) return null;
+  return Math.max(0, close - open);
 }
 var METER_LOG_KEEP = 2000;
 function trimMeterLogs() {
@@ -2213,21 +2228,32 @@ function trimMeterLogs() {
 /* One-off repair for data written by older builds: a closing reading of zero wiped the
    dashboard meter, and a register import with a blank meter column set it back to zero. */
 function healMeterData() {
+  /* Readings typed or imported as text ("3,571.0") broke the meter chain and blanked the
+     operating hours of every entry after them. Normalise them to numbers first. */
+  let numFixed = 0;
+  DB.meterLogs.forEach(function (l) {
+    ["reading", "openReading", "idle", "down", "fuel"].forEach(function (k) {
+      const v = l[k];
+      if (v === null || v === undefined || v === "" || typeof v === "number") return;
+      const n = meterNum(v);
+      if (n !== null) { l[k] = n; numFixed++; }
+    });
+  });
   const positive = {};
-  DB.meterLogs.forEach(function (l) { if (Number(l.reading) > 0) positive[l.machineId] = 1; });
+  DB.meterLogs.forEach(function (l) { if (meterNum(l.reading) > 0) positive[l.machineId] = 1; });
   const before = DB.meterLogs.length;
   DB.meterLogs = DB.meterLogs.filter(function (l) {
-    if (Number(l.reading) > 0) return true;
+    if (meterNum(l.reading) > 0) return true;
     return !positive[l.machineId];
   });
   const removed = before - DB.meterLogs.length;
-  let fixed = 0;
+  let fixed = numFixed;
   DB.machines.forEach(function (m) {
     const rows = meterLogRows(m.id);
     if (!rows.length) return;
     const latest = rows[rows.length - 1];
-    if (!(Number(m.meter) > 0) && Number(latest.reading) > 0) {
-      m.meter = Number(latest.reading);
+    if (!(meterNum(m.meter) > 0) && meterNum(latest.reading) > 0) {
+      m.meter = meterNum(latest.reading);
       m.meterAt = latest.date;
       fixed++;
     } else if (!m.meterAt) {
@@ -3355,26 +3381,50 @@ function mlogSortSelect(id, scope, mode) {
     return '<option value="' + o[0] + '"' + (mode === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
   }).join("") + "</select>";
 }
-function mlogUsedMap(asc) {
+function mlogUsedMap(asc, machine) {
   const map = {};
+  const first = asc.length ? asc[0] : null;
+  /* For the very first entry there is no earlier daily log, so fall back to whatever lower reading
+     the record already had before that date: the register meter, a closed work order or a PM completion. */
+  const seed = first && machine ? mlogSeedReading(machine, first) : null;
   asc.forEach(function (l, i) {
     const prev = i > 0 ? asc[i - 1] : null;
-    const prevClose = prev ? Number(prev.reading) : null;
-    const closeN = Number(l.reading);
-    const openN = (l.openReading === null || l.openReading === undefined || l.openReading === "") ? null : Number(l.openReading);
+    const prevClose = prev ? meterNum(prev.reading) : seed;
+    const closeN = meterNum(l.reading);
+    const openN = meterNum(l.openReading);
     let u = logUsed(l);
-    if (u !== null && u !== undefined && prevClose !== null && isFinite(prevClose) && prevClose > 0 && openN !== null && isFinite(openN)) {
+    if (u !== null && prevClose !== null && prevClose > 0 && openN !== null) {
       /* A stored opening of zero, or one below the closing meter of the entry before it, is a sheet artefact.
          Trust the meter chain instead so one bad cell cannot report the whole reading as one shift. */
-      if (openN <= 0 || openN < prevClose - 0.001) u = Math.max(0, closeN - prevClose);
+      if (openN <= 0 || openN < prevClose - 0.001) u = closeN === null ? null : Math.max(0, closeN - prevClose);
     }
-    if ((u === null || u === undefined) && prevClose !== null && isFinite(prevClose)) u = Math.max(0, closeN - prevClose);
+    if ((u === null || u === undefined) && prevClose !== null && closeN !== null) u = Math.max(0, closeN - prevClose);
     /* A first entry with a zero opening cannot be trusted to mean "from new": report it as unknown
        rather than as the whole meter reading for one day. */
-    if (prevClose === null && openN === 0 && closeN > 0) u = null;
+    if (prevClose === null && openN === 0 && closeN !== null && closeN > 0) u = null;
     map[l.id] = u === null || u === undefined ? null : u;
   });
   return map;
+}
+/* Last known meter reading strictly before the date of the given daily log */
+function mlogSeedReading(m, log) {
+  const date = String((log && log.date) || "");
+  let best = null;
+  const consider = function (d, v) {
+    const n = meterNum(v);
+    if (n === null || n <= 0) return;
+    const day = String(d || "");
+    if (day && date && day >= date) return;
+    if (!best || day >= best.d) best = { d: day, v: n };
+  };
+  if (m.meterAt) consider(m.meterAt, m.meter); else consider("", m.meter);
+  serviceLogs(m.id).forEach(function (s) { if (s.meter) consider(s.date, s.meter); });
+  pmLogRows(m.id).forEach(function (pl) { if (pl.meter) consider(pl.date, pl.meter); });
+  if (!best) return null;
+  /* Only trust the seed when it sits close to the entry: a reading from six months ago
+     would credit the whole gap to one shift. */
+  if (best.d && date && dayDiff(date, best.d) > 31) return null;
+  return best.v;
 }
 function sortMeterLogs(list, mode, machineOf) {
   const key = mode || "date-desc";
@@ -3395,7 +3445,7 @@ function sortMeterLogs(list, mode, machineOf) {
 }
 function mtLogs(m) {
   const asc = meterLogRows(m.id);
-  const usedMap = mlogUsedMap(asc);
+  const usedMap = mlogUsedMap(asc, m);
   const siteOf = function (l) { return l.site || m.site || ""; };
   const siteF = UI.filters.msite || "";
   const ascView = siteF ? asc.filter(function (l) { return siteOf(l) === siteF; }) : asc;
@@ -4667,6 +4717,27 @@ function meterLogModal(machineId, logId) {
   const siteList = DB.settings.sites.slice();
   const editSite = editing ? (editing.site || (chosen && chosen.site) || "") : (chosen ? chosen.site : (DB.settings.sites[0] || "Main store"));
   if (editSite && siteList.indexOf(editSite) < 0) siteList.unshift(editSite);
+  /* Prefill the opening meter with the last closing reading so the operating hours of the new
+     shift are worked out straight away instead of waiting for the next entry. */
+  const openSeedOf = function (m) {
+    if (!m) return "";
+    const last = latestMeterLog(m);
+    if (last && meterNum(last.reading) !== null) return meterNum(last.reading);
+    const reg = meterNum(m.meter);
+    return reg === null || reg <= 0 ? "" : reg;
+  };
+  /* On edit, show an opening that can actually be saved: if the stored opening sits below the
+     closing meter of the entry before it, the sheet value is stale, so offer that closing instead. */
+  const editOpenOf = function (log) {
+    const stored = (log.openReading === null || log.openReading === undefined || log.openReading === "") ? null : meterNum(log.openReading);
+    const prevs = DB.meterLogs.filter(function (l) {
+      return l.machineId === log.machineId && l.id !== log.id && String(l.date) < String(log.date);
+    }).sort(function (a, b) { return String(a.date) < String(b.date) ? -1 : 1; });
+    const prevC = prevs.length ? meterNum(prevs[prevs.length - 1].reading) : null;
+    if (prevC !== null && prevC > 0 && (stored === null || stored < prevC - 0.001)) return prevC;
+    return stored === null ? "" : stored;
+  };
+  const openValue = editing ? editOpenOf(editing) : openSeedOf(chosen);
   const body = '<div class="info-box" id="mlInfo">' + (chosen ? meterInfoText(chosen) : "Choose the machine, then record the shift: opening and closing meter, idle and downtime, and the work performed.") + "</div>" +
     '<div class="form-grid">' +
     fsel("mlMachine", "Machine", opts, chosen ? chosen.id : "", true) +
@@ -4674,7 +4745,7 @@ function meterLogModal(machineId, logId) {
     fsel("mlShift", "Shift", ["Day", "Night", "General"], editing ? (editing.shift || "Day") : "Day") +
     fldList("mlOperator", "Operator", editing ? (editing.operator && editing.operator !== "—" ? editing.operator : "") : (chosen ? (chosen.operator || "") : ""), operatorList(), "") +
     fsel("mlSite", "Site", siteList, editSite) +
-    fld("mlOpen", "Opening meter (optional)", editing && editing.openReading !== null && editing.openReading !== undefined ? editing.openReading : "", "number", "Start reading for the shift. Leave blank if only the closing reading is known", ' step="0.1"') +
+    fld("mlOpen", "Opening meter", openValue, "number", "Prefilled with the last closing reading. Change it only if the meter was replaced or reset", ' step="0.1"') +
     fld("mlReading", "Closing meter reading", editing ? editing.reading : "", "number", "Must be equal to or above the previous closing reading. This becomes the machine dashboard meter", ' step="0.1"') +
     fld("mlIdle", "Idle hours", editing ? (editing.idle || 0) : "", "number", "Time running without productive work", ' step="0.1"') +
     fld("mlDown", "Breakdown hours", editing ? (editing.down || 0) : "", "number", "Time lost to a breakdown during this shift", ' step="0.1"') +
@@ -4768,6 +4839,11 @@ function meterLogModal(machineId, logId) {
       const op = document.getElementById("mlOperator"), site = document.getElementById("mlSite");
       if (op && !op.value) op.value = m.operator || "";
       if (site) site.value = m.site || site.value;
+      if (!editing) {
+        const openEl = document.getElementById("mlOpen");
+        const seed = openSeedOf(m);
+        if (openEl) openEl.value = seed === "" ? "" : seed;
+      }
     }
   });
 }
@@ -4813,11 +4889,11 @@ function fleetMeterLogRows() {
   const all = [];
   DB.machines.forEach(function (m) {
     const asc = meterLogRows(m.id);
-    const usedMap = mlogUsedMap(asc);
+    const usedMap = mlogUsedMap(asc, m);
     asc.forEach(function (l) {
       const c = {};
       Object.keys(l).forEach(function (k) { c[k] = l[k]; });
-      c.__used = usedMap[l.id] === null ? 0 : usedMap[l.id];
+      c.__used = usedMap[l.id] === null ? null : usedMap[l.id];
       c.__code = m.code;
       c.__unit = meterUnit(m);
       c.__site = l.site || m.site;
@@ -4859,7 +4935,7 @@ function openMeterLogs() {
       return '<tr' + (selHas("mlog", l.id) ? ' class="selrow"' : "") + ">" + selCell("mlog", l.id) + "<td>" + esc(shortDate(l.date)) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(l.site || m.site || "—") + '</div></td><td class="small">' + esc(l.shift || "—") +
         '</td><td class="small trunc">' + esc(l.operator || "—") +
         '</td><td class="num">' + meterFmt(l.reading) + " " + (m.meterType === "KM" ? "km" : "h") +
-        '</td><td class="num">' + meterFmt(used) + " " + l.__unit + '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
+        '</td><td class="num">' + (used === null || used === undefined ? "—" : meterFmt(used) + " " + l.__unit) + '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
         '</div></td><td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-meter-log" data-id="' + l.id + '" title="Edit this daily log">' + ic("edit") + "</button> " : "") +
         (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '" title="Delete this daily log">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
     }).join("") : '<tr><td colspan="10" class="tbl-empty">No daily entries yet.</td></tr>') +
@@ -4871,7 +4947,7 @@ function exportMeterLogsCSV(machineId) {
   const scope = machineId ? DB.machines.filter(function (m) { return m.id === machineId; }) : DB.machines;
   scope.forEach(function (m) {
     const list = meterLogRows(m.id);
-    const map = mlogUsedMap(list);
+    const map = mlogUsedMap(list, m);
     list.forEach(function (l) {
       const used = map[l.id];
       rows.push([l.date, m.code, m.type, l.shift || "", l.operator || "", l.site || "", l.openReading === null || l.openReading === undefined ? "" : l.openReading,
@@ -7035,7 +7111,7 @@ function openDailyLogReport(machineId) {
   const usedById = {};
   list.forEach(function (m) {
     const seq = meterLogRows(m.id);
-    const map = mlogUsedMap(seq);
+    const map = mlogUsedMap(seq, m);
     seq.forEach(function (l) { const u = map[l.id]; usedById[l.id] = (u === null || u === undefined) ? null : u; });
   });
   const rows = [];
@@ -7093,7 +7169,7 @@ function exportDailyLogCSV(machineId) {
   const rows = [["Date", "Machine", "Type", "Shift", "Operator", "Site", "Opening", "Closing", "Unit", "Used", "Idle h", "Downtime h", "Work performed", "Notes"]];
   list.forEach(function (m) {
     const seq = meterLogRows(m.id);
-    const map = mlogUsedMap(seq);
+    const map = mlogUsedMap(seq, m);
     seq.forEach(function (l) {
       const u = map[l.id];
       rows.push([l.date, m.code, m.type, l.shift || "", l.operator || "", l.site || "", l.openReading === null || l.openReading === undefined ? "" : l.openReading,
