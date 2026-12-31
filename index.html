@@ -3214,7 +3214,9 @@ function mtLogs(m) {
     '<div class="panel"><div class="panel-head"><div class="panel-title">Daily machine log <span class="sub">' + num(rows.length) + " entries</span></div><span style=\"flex:1\"></span>" +
       (can("dataWrite") ? '<button class="btn btn-sm btn-primary" data-act="meter-log" data-id="' + m.id + '">' + ic("gauge") + " Add daily log</button>" : "") +
       '<button class="btn btn-sm" data-act="daily-log-report" data-id="' + m.id + '">' + ic("book") + " Daily log report</button>" +
-      '<button class="btn btn-sm" data-act="export-meter-logs" data-id="' + m.id + '">' + ic("download") + " CSV</button></div>" +
+      '<button class="btn btn-sm" data-act="export-meter-logs" data-id="' + m.id + '">' + ic("download") + " CSV</button>" +
+      (can("dataWrite") ? '<button class="btn btn-sm" data-act="import-meters-excel" data-id="' + m.id + '">' + ic("upload") + " Import</button>" : "") +
+      '<button class="btn btn-sm" data-act="excel-template" data-kind="meters" data-id="' + m.id + '">Template</button></div>' +
     '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:11%"><col style="width:6%"><col style="width:12%"><col style="width:9%"><col style="width:9%"><col style="width:7%"><col style="width:6%"><col style="width:6%"><col style="width:26%"><col style="width:8%"></colgroup>' +
     '<thead><tr><th>Date</th><th>Shift</th><th>Operator</th><th class="num">Opening</th><th class="num">Closing</th><th class="num">Used</th><th class="num">Idle</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (l, i) {
@@ -7176,7 +7178,7 @@ function importDate(v) {
   const s = String(v || "").trim();
   if (!s) return "";
   let m = s.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})/);
-  if (m) return m[1] + "-" + pad2(m[2]) + "-" + pad2(m[3]);
+  if (m) return m[1] + "-" + pad2(Number(m[2])) + "-" + pad2(Number(m[3]));
   m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
   if (m) {
     let a = Number(m[1]), b = Number(m[2]), y = Number(m[3]);
@@ -7255,23 +7257,25 @@ async function readExcelRows(file) {
   return XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false, blankrows: false });
 }
 function importNeedsMaster(kind) { return kind === "parts" || kind === "machines"; }
-function importExcelModal(kind) {
+function importExcelModal(kind, machineId) {
   const needsMaster = importNeedsMaster(kind);
   if (needsMaster && !can("masterWrite")) { toast("Only a user with master-data rights can import Excel data.", "err"); return; }
   if (!needsMaster && !can("dataWrite")) { toast("Your role cannot record daily logs or fuel entries.", "err"); return; }
   const schema = IMPORT_SCHEMAS[kind];
   if (!schema) return;
-  IMPORT = { kind: kind, fileName: "", headers: [], rows: [], mapping: {} };
+  const scoped = kind === "meters" && machineId ? machineById(machineId) : null;
+  IMPORT = { kind: kind, fileName: "", headers: [], rows: [], mapping: {}, machineId: scoped ? scoped.id : "" };
   let extra = "";
   if (kind === "parts") extra = '<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;cursor:pointer"><input type="checkbox" id="excelAddStock" style="margin-top:3px"> <span>Add the supplied quantity column to site stock as a receipt. Leave unticked when the file is a purchase history or the stock is already counted in the Stock on hand column.</span></label>';
   else if (kind === "machines") extra = '<div class="hint">Any heading that does not match a known field is kept as an additional specification on the asset. For example, Power, Capacity or Engine model will appear in the machine Specification panel.</div>';
-  else if (kind === "meters") extra = '<div class="hint">Each row adds one daily log. A row is skipped when that asset already carries the same closing reading on that date. The latest closing reading becomes the machine dashboard meter and moves every PM due point, so import old sheets oldest first.</div>';
+  else if (kind === "meters") extra = '<div class="hint">Each row adds one daily log' + (scoped ? " to <b>" + esc(scoped.code) + "</b> unless the sheet names another asset code" : "") + '. A row is skipped when that asset already carries the same closing reading on that date. The latest closing reading becomes the machine dashboard meter and moves every PM due point, so import old sheets oldest first.</div>';
   else if (kind === "fuel") extra = '<div class="hint">Each row adds one fuel issue against the asset code. Duplicates are skipped on asset, date, litres, meter and invoice. Leave the price blank when the sheet carries a total cost — the unit price is then worked out from the litres.</div>';
-  const body = '<div class="info-box" style="margin-bottom:12px"><b>Upload the site spreadsheet.</b> The first sheet is read automatically. The importer matches headings to the existing fields, shows a preview, and updates records by ' + schema.keyLabel.toLowerCase() + '. It does not erase fields that are absent from the file.</div>' +
+  const body = '<div class="info-box" style="margin-bottom:12px"><b>Upload the site spreadsheet.</b> The first sheet is read automatically. The importer matches headings to the existing fields, shows a preview, and updates records by ' + schema.keyLabel.toLowerCase() + '.' +
+      (scoped ? ' Rows that carry no asset code are written to <b>' + esc(scoped.code) + " · " + esc(scoped.type) + "</b>." : "") + ' It does not erase fields that are absent from the file.</div>' +
     '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><input class="inp" type="file" id="excelImportFile" accept=".xlsx,.xls,.csv,.txt" style="max-width:420px">' +
-    '<button class="btn" data-act="excel-template" data-kind="' + kind + '">Download template</button><span class="tiny muted">.xlsx, .xls or .csv · first sheet only</span></div>' +
+    '<button class="btn" data-act="excel-template" data-kind="' + kind + '"' + (scoped ? ' data-id="' + scoped.id + '"' : "") + '>Download template</button><span class="tiny muted">.xlsx, .xls or .csv · first sheet only</span></div>' +
     extra + '<div id="excelPreview" style="margin-top:14px"></div>';
-  openModal({ title: schema.title + " · Excel import", wide: true, body: body, hideSave: true });
+  openModal({ title: schema.title + (scoped ? " · " + scoped.code : "") + " · Excel import", wide: true, body: body, hideSave: true });
 }
 function renderExcelPreview() {
   const box = document.getElementById("excelPreview");
@@ -7279,6 +7283,9 @@ function renderExcelPreview() {
   const schema = IMPORT_SCHEMAS[IMPORT.kind];
   const mapped = Object.keys(IMPORT.mapping).map(function (k) { return IMPORT.mapping[k]; });
   const keyMapped = mapped.indexOf(schema.key) >= 0;
+  const scopedM = IMPORT.kind === "meters" && IMPORT.machineId ? machineById(IMPORT.machineId) : null;
+  const keyReady = keyMapped || !!scopedM;
+  const keyTag = keyMapped ? schema.keyLabel + " matched" : (scopedM ? "Fixed to " + scopedM.code : schema.keyLabel + " not mapped");
   const columns = IMPORT.headers.map(function (h, i) {
     const sel = '<select class="sel" data-excel-map="' + i + '" style="min-width:165px"><option value="">— ignore —</option>' +
       schema.fields.map(function (f) { return '<option value="' + f.key + '"' + (IMPORT.mapping[i] === f.key ? " selected" : "") + ">" + esc(f.label) + "</option>"; }).join("") + "</select>";
@@ -7290,16 +7297,16 @@ function renderExcelPreview() {
     return "<tr><td class=\"tiny muted\">" + (ri + 2) + "</td>" + IMPORT.headers.slice(0, previewCols).map(function (h, i) { return '<td class="small trunc" title="' + esc(importText(r[i])) + '">' + esc(importText(r[i]) || "—") + "</td>"; }).join("") + "</tr>";
   }).join("");
   box.innerHTML = '<div class="panel"><div class="panel-head"><div class="panel-title">' + esc(IMPORT.fileName || "Spreadsheet") + ' <span class="sub">' + num(IMPORT.rows.length) + " data rows · " + IMPORT.headers.length + " columns</span></div><span style=\"flex:1\"></span>" +
-      '<span class="tag ' + (keyMapped ? "ok" : "bad") + '">' + (keyMapped ? schema.keyLabel + " matched" : schema.keyLabel + " not mapped") + "</span></div>" +
+      '<span class="tag ' + (keyReady ? "ok" : "bad") + '">' + esc(keyTag) + "</span></div>" +
     '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:30%"><col style="width:42%"><col style="width:28%"></colgroup><thead><tr><th>Spreadsheet heading</th><th>First value</th><th>Update field</th></tr></thead><tbody>' + columns + "</tbody></table></div>" +
     '<div class="panel-head" style="padding:12px 0 6px;border:0"><div class="panel-title" style="font-size:14px">Preview <span class="sub">first 6 rows' + (IMPORT.headers.length > previewCols ? ", first " + previewCols + " columns" : "") + "</span></div></div>" +
     '<div class="table-wrap"><table class="tbl"><thead><tr><th style="width:54px">Row</th>' + IMPORT.headers.slice(0, previewCols).map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") + "</tr></thead><tbody>" + preview + "</tbody></table></div>" +
-    '<div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap"><button class="btn btn-primary" data-act="excel-commit"' + (keyMapped ? "" : " disabled") + ">Import " + num(IMPORT.rows.length) + " rows</button>" +
+    '<div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap"><button class="btn btn-primary" data-act="excel-commit"' + (keyReady ? "" : " disabled") + ">Import " + num(IMPORT.rows.length) + " rows</button>" +
     '<span class="tiny muted">' + importCommitNote(IMPORT.kind) + "</span></div></div>";
 }
 function importCommitNote(kind) {
   if (kind === "parts") return "Only non-empty cells are written. Repeated part numbers update one part master. Qty/Stock creates a stock receipt when the receipt option is ticked.";
-  if (kind === "meters") return "Only non-empty cells are written. Every row becomes one daily log; the asset code and closing meter are required. Duplicates on the same asset, date and reading are skipped.";
+  if (kind === "meters") return "Only non-empty cells are written. Every row becomes one daily log" + (IMPORT && IMPORT.machineId ? " on this machine" : "") + "; the" + (IMPORT && IMPORT.machineId ? " closing meter is required" : " asset code and closing meter are required") + ". Duplicates on the same asset, date and reading are skipped.";
   if (kind === "fuel") return "Only non-empty cells are written. Every row becomes one fuel issue; the asset code and litres are required. Duplicates on the same asset, date, litres, meter and invoice are skipped.";
   return "Only non-empty cells are written. Repeated asset codes update one machine; extra headings are kept as specifications.";
 }
@@ -7369,7 +7376,8 @@ function commitExcelImport() {
   if (!IMPORT || (importNeedsMaster(IMPORT.kind) ? !can("masterWrite") : !can("dataWrite"))) return;
   const schema = IMPORT_SCHEMAS[IMPORT.kind];
   const mapped = Object.keys(IMPORT.mapping).map(function (k) { return IMPORT.mapping[k]; });
-  if (mapped.indexOf(schema.key) < 0) { toast("Map the required " + schema.keyLabel + " column first.", "err"); return; }
+  const scopedMachine = IMPORT.kind === "meters" && IMPORT.machineId ? machineById(IMPORT.machineId) : null;
+  if (mapped.indexOf(schema.key) < 0 && !scopedMachine) { toast("Map the required " + schema.keyLabel + " column first.", "err"); return; }
   const stats = { created: 0, updated: 0, stock: 0, skipped: 0, errors: [] };
   const metersTouched = [];
   const fileRef = "Excel: " + (IMPORT.fileName || "upload");
@@ -7450,8 +7458,8 @@ function commitExcelImport() {
         m.updatedAt = nowISO();
       } else if (IMPORT.kind === "meters") {
         const code = importText(obj.code);
-        if (!code) { stats.skipped++; return; }
-        const m = findMachineByCode(code);
+        if (!code && !scopedMachine) { stats.skipped++; return; }
+        const m = (code ? findMachineByCode(code) : null) || scopedMachine;
         if (!m) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": asset code " + code + " is not on the register"); return; }
         const date = importDate(obj.date) || todayISO();
         const reading = importNumber(obj.reading);
@@ -7515,11 +7523,16 @@ function commitExcelImport() {
   audit("IMPORT", IMPORT.kind, fileRef, stats.created + " created, " + stats.updated + " updated, " + stats.stock + " stock changes" + (stats.skipped ? ", " + stats.skipped + " skipped" : ""));
   saveDB();
   const kind = IMPORT.kind;
+  const backMachine = IMPORT.machineId || "";
   IMPORT = null;
   closeModal();
-  UI.view = kind === "parts" ? "parts" : (kind === "fuel" ? "fuel" : "machines");
-  render();
-  if (kind === "meters") openMeterLogs();
+  if (kind === "meters" && backMachine && machineById(backMachine)) {
+    UI.view = "machine"; UI.params = { id: backMachine }; UI.tab = "logs"; render();
+  } else {
+    UI.view = kind === "parts" ? "parts" : (kind === "fuel" ? "fuel" : "machines");
+    render();
+    if (kind === "meters") openMeterLogs();
+  }
   const label = kind === "meters" ? "daily log" : kind === "fuel" ? "fuel entry" : null;
   toast(label ? "Excel import complete · " + stats.created + " " + label + (stats.created === 1 ? "" : "s") + (stats.skipped ? ", " + stats.skipped + " skipped" : "")
     : "Excel import complete · " + stats.created + " new, " + stats.updated + " updated" + (stats.stock ? ", " + stats.stock + " stock changes" : "") + (stats.skipped ? ", " + stats.skipped + " skipped" : ""), stats.skipped ? "warn" : "ok");
@@ -7530,14 +7543,15 @@ function findMachineByCode(code) {
   if (!c) return null;
   return DB.machines.filter(function (x) { return String(x.code || "").trim().toLowerCase() === c; })[0] || null;
 }
-function downloadImportTemplate(kind) {
+function downloadImportTemplate(kind, machineId) {
   const schema = IMPORT_SCHEMAS[kind];
   if (!schema) return;
   const headers = schema.fields.map(function (f) { return f.label; });
   if (kind === "machines") headers.push("Power / extra specification");
-  const firstCode = (DB.machines[0] || {}).code || "GEN-0001";
+  const scopedM = kind === "meters" && machineId ? machineById(machineId) : null;
+  const firstCode = (scopedM || DB.machines[0] || {}).code || "GEN-0001";
   const secondCode = (DB.machines[1] || {}).code || firstCode;
-  const firstSite = (DB.machines[0] || {}).site || "Site 1";
+  const firstSite = (scopedM || DB.machines[0] || {}).site || "Site 1";
   let sample;
   let fileKind = kind;
   if (kind === "parts") {
@@ -7545,8 +7559,11 @@ function downloadImportTemplate(kind) {
   } else if (kind === "machines") {
     sample = [["GEN-0001", "Generator", "Power", "Cummins", "C150D5", "SN-EXAMPLE", "2021", "Site 1", "Power", "Operator name", "Active", "Good", "200", "12", "110", "Site supervisor", "Plant yard", "2026-01-10", "2021-03-01", "1500000", "Hours", "1200", "Delete this sample row before importing", "150 kVA"]];
   } else if (kind === "meters") {
-    fileKind = "daily-logs";
-    sample = [
+    fileKind = scopedM ? "daily-logs-" + String(scopedM.code || "machine").replace(/[^A-Za-z0-9_-]/g, "") : "daily-logs";
+    sample = scopedM ? [
+      [firstCode, "2026-01-15", "1180", "", "Day", "Operator name", firstSite, "0", "0", "Starting reading of the shift — replace with your sheet", ""],
+      [firstCode, "2026-01-16", "1200", "1180", "Day", "Operator name", firstSite, "1.5", "0", "Hauling overburden", ""]
+    ] : [
       [firstCode, "2026-01-15", "1180", "", "Day", "Operator name", firstSite, "0", "0", "Starting reading of the shift — replace with your sheet", ""],
       [firstCode, "2026-01-16", "1200", "1180", "Day", "Operator name", firstSite, "1.5", "0", "Hauling overburden", ""],
       [secondCode, "2026-01-16", "860", "845", "Night", "Operator name", firstSite, "0.5", "1", "Excavation, hydraulic hose replaced midday", ""]
@@ -7613,9 +7630,9 @@ function handleAction(act, el, id) {
     case "part-detail": partDetail(id); return;
     case "import-parts-excel": importExcelModal("parts"); return;
     case "import-machines-excel": importExcelModal("machines"); return;
-    case "import-meters-excel": importExcelModal("meters"); return;
+    case "import-meters-excel": importExcelModal("meters", (el && el.getAttribute("data-id")) || ""); return;
     case "import-fuel-excel": importExcelModal("fuel"); return;
-    case "excel-template": downloadImportTemplate(el.getAttribute("data-kind") || "parts"); return;
+    case "excel-template": downloadImportTemplate(el.getAttribute("data-kind") || "parts", (el && el.getAttribute("data-id")) || ""); return;
     case "excel-commit": commitExcelImport(); return;
     case "issue-part": issueModal(id); return;
     case "receive-part": receiveModal(id); return;
