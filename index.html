@@ -143,6 +143,15 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .mini-value{font-family:var(--f-mono);font-size:19px;font-weight:600;margin-top:5px;line-height:1.1}
 .mini-note{font-size:11px;color:var(--muted-2);margin-top:4px}
 .mini-value.ok{color:var(--ok)}.mini-value.warn{color:var(--warn)}.mini-value.bad{color:var(--bad)}
+/* clickable stat cards: the card itself is the filter */
+.mini.clickable,.kpi.clickable{cursor:pointer;position:relative;transition:border-color .12s ease,box-shadow .12s ease,background .12s ease}
+.mini.clickable:hover,.kpi.clickable:hover{border-color:var(--amber-2)}
+.mini.clickable:focus-visible,.kpi.clickable:focus-visible{outline:2px solid var(--amber-2);outline-offset:1px}
+.mini.clickable.on,.kpi.clickable.on{border-color:var(--amber-2);box-shadow:inset 0 0 0 1px var(--amber-2);background:#FFFCF4}
+.mini.clickable .mini-label:after,.kpi.clickable .kpi-label:after{content:"filter";float:right;font-size:9px;letter-spacing:.06em;color:#B4BCBF;text-transform:none}
+.mini.clickable.on .mini-label:after,.kpi.clickable.on .kpi-label:after{content:"filtering";color:var(--amber-2)}
+.mini.clickable:hover .mini-label:after,.kpi.clickable:hover .kpi-label:after{color:var(--amber-2)}
+@media (max-width:600px){.mini.clickable .mini-label:after,.kpi.clickable .kpi-label:after{display:none}}
 
 /* ============================ TABLE ============================ */
 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
@@ -2514,9 +2523,41 @@ function kv(k, v, cls) {
   return '<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line-2)">' +
     '<span class="small muted">' + esc(k) + '</span><span class="small" style="text-align:right' + (cls ? ";color:var(--" + cls + ")" : "") + '">' + v + "</span></div>";
 }
-function miniStat(label, value, note, kind) {
-  return '<div class="mini"><div class="mini-label">' + esc(label) + '</div><div class="mini-value' + (kind ? " " + kind : "") + '">' + value + '</div>' +
+function miniStat(label, value, note, kind, card) {
+  const on = card && cardOn(card);
+  return '<div class="mini' + (card ? " clickable" + (on ? " on" : "") : "") + '"' +
+    (card ? ' data-card="' + card + '" role="button" tabindex="0" title="Click to show exactly this list. Click again to clear."' : "") + ">" +
+    '<div class="mini-label">' + esc(label) + '</div><div class="mini-value' + (kind ? " " + kind : "") + '">' + value + '</div>' +
     (note ? '<div class="mini-note">' + esc(note) + "</div>" : "") + "</div>";
+}
+function kpiCard(label, value, note, kind, card) {
+  const on = card && cardOn(card);
+  return '<div class="kpi' + (card ? " clickable" + (on ? " on" : "") : "") + '"' +
+    (card ? ' data-card="' + card + '" role="button" tabindex="0" title="Click to open the list behind this figure."' : "") + ">" +
+    '<div class="kpi-label">' + esc(label) + '</div><div class="kpi-value' + (kind ? " " + kind : "") + '">' + value + '</div>' +
+    (note ? '<div class="kpi-note">' + esc(note) + "</div>" : "") + "</div>";
+}
+/* Which card is currently narrowing the list below it */
+function cardOn(id) {
+  const f = UI.filters || {};
+  switch (id) {
+    case "parts-value": return f.sort === "value" && !f.stock;
+    case "parts-low": return f.stock === "low";
+    case "parts-out": return f.stock === "out";
+    case "parts-issued": return f.stock === "issued";
+    case "wo-open": return f.status === "Open";
+    case "wo-pending": return f.approval === "Pending";
+    case "wo-cost": return f.sort === "cost";
+    case "wo-downtime": return f.sort === "downtime";
+    case "pm-overdue": return f.state === "overdue";
+    case "pm-soon": return f.state === "soon";
+    case "pm-tolerance": return f.state === "ok";
+    case "fuel-litres": return f.fsort === "litres";
+    case "fuel-cost": return f.fsort === "cost";
+    case "ini-saving": return f.isort === "saving";
+    case "ini-done": return f.istat === "Implemented";
+  }
+  return false;
 }
 function pager(total, page, size) {
   const pages = Math.max(1, Math.ceil(total / size));
@@ -2675,12 +2716,12 @@ function viewDashboard() {
       '<button class="btn" data-act="export-dashboard">' + ic("download") + ' Export summary</button>' +
       '<button class="btn btn-primary" data-act="fleet-report">' + ic("print") + " Full fleet report</button>") +
     '<div class="kpi-strip">' +
-      '<div class="kpi"><div class="kpi-label">Assets on register</div><div class="kpi-value">' + num(s.total) + '</div><div class="kpi-note">' + num(s.active) + " active · " + num(s.idle) + " idle</div></div>" +
-      '<div class="kpi"><div class="kpi-label">Availability</div><div class="kpi-value ' + (s.avail >= 85 ? "ok" : (s.avail >= 70 ? "warn" : "bad")) + '">' + s.avail + '%</div><div class="kpi-note">' + num(s.maint) + " under maintenance</div></div>" +
-      '<div class="kpi"><div class="kpi-label">Breakdown</div><div class="kpi-value ' + (s.down ? "bad" : "ok") + '">' + num(s.down) + '</div><div class="kpi-note">machines stopped</div></div>' +
-      '<div class="kpi"><div class="kpi-label">Open work orders</div><div class="kpi-value">' + num(s.openWo) + '</div><div class="kpi-note">' + num(DB.services.length) + " on file</div></div>" +
-      '<div class="kpi"><div class="kpi-label">PM overdue</div><div class="kpi-value ' + (s.overdue ? "bad" : "ok") + '">' + num(s.overdue) + '</div><div class="kpi-note">' + num(s.soon) + " due soon</div></div>" +
-      '<div class="kpi"><div class="kpi-label">Fuel cost, 30 days</div><div class="kpi-value">' + num(s.cost30) + '</div><div class="kpi-note">' + num(s.litres30) + " litres issued</div></div>" +
+      kpiCard("Assets on register", num(s.total), num(s.active) + " active · " + num(s.idle) + " idle", "", "dash-assets") +
+      kpiCard("Availability", s.avail + "%", num(s.maint) + " under maintenance", s.avail >= 85 ? "ok" : (s.avail >= 70 ? "warn" : "bad"), "dash-avail") +
+      kpiCard("Breakdown", num(s.down), "machines stopped", s.down ? "bad" : "ok", "dash-down") +
+      kpiCard("Open work orders", num(s.openWo), num(DB.services.length) + " on file", "", "dash-wo") +
+      kpiCard("PM overdue", num(s.overdue), num(s.soon) + " due soon", s.overdue ? "bad" : "ok", "dash-pm") +
+      kpiCard("Fuel cost, 30 days", num(s.cost30), num(s.litres30) + " litres issued", "", "dash-fuel") +
     "</div>" +
     '<div class="dash-grid"><div class="dash-col">' +
       '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel spend by month <span class="sub">last 12 months, ' + esc(DB.settings.currency) + "</span></div>" +
@@ -3561,8 +3602,8 @@ function viewFuel() {
       '<button class="btn" data-act="excel-template" data-kind="fuel">Template</button>' +
       '<button class="btn btn-primary" data-act="fleet-fuel-report">' + ic("print") + " Fuel report</button>") +
     '<div class="kpi-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
-      '<div class="kpi"><div class="kpi-label">Litres, ' + days + " days</div><div class=\"kpi-value\">" + num(litres) + '</div><div class="kpi-note">' + num(rows.length) + " entries</div></div>" +
-      '<div class="kpi"><div class="kpi-label">Fuel cost</div><div class="kpi-value">' + num(cost) + '</div><div class="kpi-note">' + money(cost / Math.max(1, days) * 30) + " per month</div></div>" +
+      kpiCard("Litres, " + days + " days", num(litres), num(rows.length) + " entries", "", "fuel-litres") +
+      kpiCard("Fuel cost", num(cost), money(cost / Math.max(1, days) * 30) + " per month", "", "fuel-cost") +
       '<div class="kpi"><div class="kpi-label">Average price</div><div class="kpi-value">' + (litres ? num(cost / litres, 1) : "—") + '</div><div class="kpi-note">per litre</div></div>' +
       '<div class="kpi"><div class="kpi-label">Outliers</div><div class="kpi-value ' + (outliers.length ? "bad" : "ok") + '">' + outliers.length + '</div><div class="kpi-note">beyond ±15% of standard</div></div></div>' +
     '<div class="dash-grid"><div class="dash-col">' +
@@ -3624,8 +3665,31 @@ function viewParts() {
   }
   if (f.cat) list = list.filter(function (p) { return p.category === f.cat; });
   if (site) list = list.filter(function (p) { return partLocRows(p).some(function (l) { return l.site === site && l.qty > 0; }); });
-  if (f.low) list = list.filter(function (p) { return p.stock <= p.min; });
-  list = by(list, f.sort || "partNo");
+  if (f.stock === "low") list = list.filter(function (p) { return p.stock <= p.min; });
+  if (f.stock === "out") list = list.filter(function (p) { return p.stock <= 0; });
+  if (f.stock === "issued") {
+    const issuedIds = {};
+    DB.moves.forEach(function (mv) { if (mv.type === "OUT" && mv.date >= daysAgo(30)) issuedIds[mv.partId] = true; });
+    list = list.filter(function (p) { return !!issuedIds[p.id]; });
+  }
+  const sortKey = f.sort || "partNo";
+  const cmpText = function (a, b) { return String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" }); };
+  if (sortKey === "name") list.sort(function (a, b) { return cmpText(a.name, b.name) || cmpText(a.partNo, b.partNo); });
+  else if (sortKey === "value") list.sort(function (a, b) { return partValue(b) - partValue(a) || cmpText(a.partNo, b.partNo); });
+  else if (sortKey === "onhand") list.sort(function (a, b) { return (b.stock || 0) - (a.stock || 0) || cmpText(a.partNo, b.partNo); });
+  else if (sortKey === "gap") list.sort(function (a, b) { return (a.stock - a.min) - (b.stock - b.min) || cmpText(a.partNo, b.partNo); });
+  else if (sortKey === "category") list.sort(function (a, b) { return cmpText(a.category, b.category) || cmpText(a.partNo, b.partNo); });
+  else if (sortKey === "movement") {
+    const lastOf = function (p) {
+      let d = "";
+      DB.moves.forEach(function (mv) { if (mv.partId === p.id && (mv.date || "") > d) d = mv.date || ""; });
+      return d;
+    };
+    const cached = list.map(function (p) { return { p: p, d: lastOf(p) }; });
+    cached.sort(function (a, b) { return (a.d < b.d ? 1 : (a.d > b.d ? -1 : cmpText(a.p.partNo, b.p.partNo))); });
+    list = cached.map(function (x) { return x.p; });
+  }
+  else list = by(list, sortKey);
   const value = sum(DB.parts, function (p) { return partValue(p); });
   const low = DB.parts.filter(function (p) { return p.stock <= p.min; }).length;
   const out = DB.parts.filter(function (p) { return p.stock <= 0; }).length;
@@ -3644,16 +3708,24 @@ function viewParts() {
       (canPartEdit() ? '<button class="btn" data-act="add-part">' + ic("plus") + " Add part</button>" : "") +
       (can("dataWrite") ? '<button class="btn btn-primary" data-act="receive-stock">' + ic("upload") + " Receive stock</button>" : "")) +
     '<div class="g-4" style="margin-bottom:14px">' +
-      miniStat("Stock value", money(value), "at latest receipt cost") +
-      miniStat("Below reorder", String(low), "of " + DB.parts.length + " lines", low ? "warn" : "ok") +
-      miniStat("Out of stock", String(out), "zero on hand", out ? "bad" : "ok") +
-      miniStat("Issued, 30 days", num(issued), "units across all machines") + "</div>" +
+      miniStat("Stock value", money(value), "at latest receipt cost", "", "parts-value") +
+      miniStat("Below reorder", String(low), "of " + DB.parts.length + " lines", low ? "warn" : "ok", "parts-low") +
+      miniStat("Out of stock", String(out), "zero on hand", out ? "bad" : "ok", "parts-out") +
+      miniStat("Issued, 30 days", num(issued), "units across all machines", "", "parts-issued") + "</div>" +
     '<div class="panel"><div class="filter-bar" style="border:0;border-bottom:1px solid var(--line-2)">' +
       '<input class="inp" data-f="q" placeholder="Part number or description" value="' + esc(f.q || "") + '" style="min-width:230px">' +
       '<select class="sel" data-f="site"><option value="">All sites</option>' + siteOpts + "</select>" +
       '<select class="sel" data-f="cat"><option value="">All categories</option>' + catOpts + "</select>" +
-      '<label class="small" style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" data-f="low"' + (f.low ? " checked" : "") + "> Reorder only</label>" +
-      '<span style="flex:1"></span><span class="small muted">' + num(list.length) + " lines</span></div>" +
+      '<select class="sel" data-f="stock" title="Narrow the list by stock position">' +
+        '<option value="">All stock states</option>' +
+        '<option value="low"' + (f.stock === "low" ? " selected" : "") + ">At or below reorder</option>" +
+        '<option value="out"' + (f.stock === "out" ? " selected" : "") + ">Out of stock</option>" +
+        '<option value="issued"' + (f.stock === "issued" ? " selected" : "") + ">Issued in last 30 days</option></select>" +
+      '<select class="sel" data-f="sort" title="Sort the part list">' +
+        [["partNo", "Part no. · A to Z"], ["name", "Name · A to Z"], ["value", "Value · high to low"], ["onhand", "On hand · high to low"], ["gap", "Reorder gap · tightest first"], ["category", "Category · A to Z"], ["movement", "Last movement · newest first"]].map(function (o) {
+          return '<option value="' + o[0] + '"' + (sortKey === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
+        }).join("") + "</select>" +
+      '<span style="flex:1"></span><span class="small muted">' + num(list.length) + " lines" + stockFilterNote(f.stock, sortKey) + "</span></div>" +
       bulkBar("parts", list.map(function (p) { return p.id; }), { edit: canPartEdit(), del: canPartDelete() }) +
       '<div class="table-wrap hide-sm"><table class="tbl"><colgroup><col style="width:2%"><col style="width:12%"><col style="width:31%"><col style="width:10%"><col style="width:7%"><col style="width:7%"><col style="width:11%"><col style="width:20%"></colgroup>' +
       '<thead><tr>' + selHead("parts", list.map(function (p) { return p.id; })) + '<th>Part no.</th><th>Description</th><th>Category</th><th class="num">On hand</th><th class="num">Reorder</th><th class="num">Value</th><th class="num">Actions</th></tr></thead><tbody>' +
@@ -3702,6 +3774,11 @@ function viewParts() {
           ((!can("dataWrite") && !canPartDelete()) || !movementEditable(mv, p) ? "—" : "") + "</td></tr>";
       }).join("") + "</tbody></table></div></div>" +
     (canVendorWrite() ? partsSupplierPanel() : "");
+}
+function stockFilterNote(stock, sortKey) {
+  const st = ({ low: " · at or below reorder", out: " · out of stock", issued: " · issued in the last 30 days" })[stock] || "";
+  const so = ({ name: "name", value: "value", onhand: "on hand", gap: "reorder gap", category: "category", movement: "last movement" })[sortKey] || "";
+  return st + (so ? " · sorted by " + so : "");
 }
 function partDetail(id) {
   const p = partById(id);
@@ -3790,6 +3867,8 @@ function viewServices() {
   if (f.status) list = list.filter(function (s) { return s.status === f.status; });
   if (f.type) list = list.filter(function (s) { return s.type === f.type; });
   if (f.approval) list = list.filter(function (s) { return s.approval === f.approval; });
+  if (f.sort === "cost") list.sort(function (a, b) { return serviceCost(b).total - serviceCost(a).total; });
+  else if (f.sort === "downtime") list.sort(function (a, b) { return (Number(b.downtime) || 0) - (Number(a.downtime) || 0); });
   if (f.q) {
     const q = f.q.toLowerCase();
     list = list.filter(function (s) {
@@ -3810,15 +3889,19 @@ function viewServices() {
       '<button class="btn" data-act="export-services">' + ic("download") + ' Export CSV</button>' +
       (can("dataWrite") ? '<button class="btn btn-primary" data-act="add-service">' + ic("plus") + " New work order</button>" : "")) +
     '<div class="g-4" style="margin-bottom:14px">' +
-      miniStat("Open work orders", String(open), "awaiting completion", open ? "warn" : "ok") +
-      miniStat("Cost, 30 days", money(monthCost), "parts + labour + external") +
-      miniStat("Downtime, 30 days", num(downtime) + " h", "machine hours lost") +
-      miniStat("Pending approval", String(pending), pendingOld + " older than 2 days · " + num(DB.services.length) + " on file", pending ? "warn" : "ok") + "</div>" +
+      miniStat("Open work orders", String(open), "awaiting completion", open ? "warn" : "ok", "wo-open") +
+      miniStat("Cost, 30 days", money(monthCost), "parts + labour + external", "", "wo-cost") +
+      miniStat("Downtime, 30 days", num(downtime) + " h", "machine hours lost", "", "wo-downtime") +
+      miniStat("Pending approval", String(pending), pendingOld + " older than 2 days · " + num(DB.services.length) + " on file", pending ? "warn" : "ok", "wo-pending") + "</div>" +
     '<div class="panel"><div class="filter-bar" style="border:0;border-bottom:1px solid var(--line-2)">' +
       '<input class="inp" data-f="q" placeholder="WO, machine, technician or symptom" value="' + esc(f.q || "") + '" style="min-width:250px">' +
       '<select class="sel" data-f="status"><option value="">All statuses</option>' + opt("Open", f.status) + opt("Completed", f.status) + "</select>" +
       '<select class="sel" data-f="type"><option value="">All types</option>' + opt("Preventive", f.type) + opt("Breakdown", f.type) + opt("Repair", f.type) + opt("Inspection", f.type) + "</select>" +
       '<select class="sel" data-f="approval"><option value="">All approvals</option>' + APPROVAL_STATES.map(function (a) { return opt(a, f.approval); }).join("") + "</select>" +
+      '<select class="sel" data-f="sort" title="Sort the work orders">' +
+        '<option value=""' + (!f.sort ? " selected" : "") + ">Sort: newest first</option>" +
+        '<option value="cost"' + (f.sort === "cost" ? " selected" : "") + ">Sort: cost · high to low</option>" +
+        '<option value="downtime"' + (f.sort === "downtime" ? " selected" : "") + ">Sort: downtime · high to low</option></select>" +
       '<span style="flex:1"></span><span class="small muted">' + num(list.length) + " orders</span></div>" +
       bulkBar("wo", list.slice(0, 80).map(function (s) { return s.id; }), { edit: can("dataWrite"), del: can("del") }) +
       '<div class="table-wrap"><table class="tbl tight"><colgroup><col style="width:2%"><col style="width:7%"><col style="width:9%"><col style="width:11%"><col style="width:7%"><col style="width:15%"><col style="width:10%"><col style="width:8%"><col style="width:8%"><col style="width:7%"><col style="width:11%"></colgroup>' +
@@ -3862,10 +3945,14 @@ function pmHistoryPanel() {
 }
 function viewPm() {
   const f = UI.filters;
-  let rows = DB.pm.filter(function (p) { return p.active; }).map(function (p) {
+  const all = DB.pm.filter(function (p) { return p.active; }).map(function (p) {
     return { p: p, m: machineById(p.machineId) || {}, st: pmState(p) };
   });
-  if (f.state) rows = rows.filter(function (r) { return r.st.state === f.state; });
+  const overdueAll = all.filter(function (r) { return r.st.state === "overdue"; }).length;
+  const soonAll = all.filter(function (r) { return r.st.state === "soon"; }).length;
+  const okAll = all.filter(function (r) { return r.st.state === "ok"; }).length;
+  const compliance = all.length ? Math.round(((soonAll + okAll) / all.length) * 100) : 100;
+  let rows = f.state ? all.filter(function (r) { return r.st.state === f.state; }) : all.slice();
   const sortMode = f.sort || "due";
   function cmpMachine(a, b) {
     return String(a.m.code || "").localeCompare(String(b.m.code || ""), undefined, { numeric: true, sensitivity: "base" });
@@ -3873,18 +3960,17 @@ function viewPm() {
   if (sortMode === "machine") rows.sort(function (a, b) { return cmpMachine(a, b) || (a.st.left - b.st.left); });
   else if (sortMode === "machine-desc") rows.sort(function (a, b) { return cmpMachine(b, a) || (a.st.left - b.st.left); });
   else rows.sort(function (a, b) { return a.st.left - b.st.left; });
-  const overdue = rows.filter(function (r) { return r.st.state === "overdue"; }).length;
-  const soon = rows.filter(function (r) { return r.st.state === "soon"; }).length;
-  const ok = rows.filter(function (r) { return r.st.state === "ok"; }).length;
-  const compliance = rows.length ? Math.round(((soon + ok) / rows.length) * 100) : 100;
+  const overdue = overdueAll;
+  const soon = soonAll;
+  const ok = okAll;
 
   return pageHead("PM board", "Tasks sorted by the nearest due point, or grouped by machine code when you choose that sort. Mark a task done and the next due point recalculates.",
       '<button class="btn" data-act="export-pm">' + ic("download") + ' Export schedule</button>' +
       (can("masterWrite") ? '<button class="btn" data-act="apply-pm">' + ic("refresh") + ' Apply templates</button>' : "")) +
     '<div class="g-4" style="margin-bottom:14px">' +
-      miniStat("Overdue", String(overdue), "past the due point", overdue ? "bad" : "ok") +
-      miniStat("Due soon", String(soon), "within 10% of interval", soon ? "warn" : "ok") +
-      miniStat("In tolerance", String(ok), "inside the interval", "ok") +
+      miniStat("Overdue", String(overdue), "past the due point", overdue ? "bad" : "ok", "pm-overdue") +
+      miniStat("Due soon", String(soon), "within 10% of interval", soon ? "warn" : "ok", "pm-soon") +
+      miniStat("In tolerance", String(ok), "inside the interval", "ok", "pm-tolerance") +
       miniStat("Compliance", compliance + "%", "of active tasks") + "</div>" +
     '<div class="panel"><div class="filter-bar" style="border:0;border-bottom:1px solid var(--line-2)">' +
       '<select class="sel" data-f="state"><option value="">All tasks</option><option value="overdue"' + (f.state === "overdue" ? " selected" : "") + ">Overdue only</option>" +
@@ -3904,7 +3990,7 @@ function viewPm() {
           '<td><span class="tag ' + (r.st.state === "overdue" ? "bad" : (r.st.state === "soon" ? "warn" : "ok")) + '">' + esc(r.st.label) + "</span></td>" +
           '<td class="small trunc">' + esc(r.p.tech) + "</td>" +
           '<td class="actcell"><button class="btn btn-sm" data-act="pm-done" data-id="' + r.p.id + '">Done</button></td></tr>';
-      }).join("") : '<tr><td colspan="8" class="tbl-empty">No task in that state.</td></tr>') + "</tbody></table></div></div>" + pmHistoryPanel();
+      }).join("") : '<tr><td colspan="8" class="tbl-empty">No task in that state. Choose All tasks in the filter, or click the card again to clear it.</td></tr>') + "</tbody></table></div></div>" + pmHistoryPanel();
 }
 
 /* ============================ 22. VIEW: SOP LIBRARY ============================ */
@@ -3956,23 +4042,27 @@ function initiativeTotals() {
 function initiativePanel() {
   const t = initiativeTotals();
   const ach = t.target ? Math.round((t.saving / t.target) * 100) : 0;
+  const ff = UI.filters || {};
+  let ini = DB.initiatives.slice();
+  if (ff.istat) ini = ini.filter(function (x) { return x.status === ff.istat; });
+  if (ff.isort === "saving") ini.sort(function (a, b) { return (Number(b.saving) || 0) - (Number(a.saving) || 0); });
   return '<div class="g-4" style="margin-bottom:14px">' +
       miniStat("Cost baseline", money(t.baseline), "annual cost under review") +
       miniStat("Target saving", money(t.target), "approved initiative targets") +
-      miniStat("Validated saving", money(t.saving), "evidence held for each entry", t.saving ? "ok" : "") +
-      miniStat("Target achieved", ach + "%", t.done + " of " + DB.initiatives.length + " implemented", ach >= 100 ? "ok" : (ach > 0 ? "warn" : "")) + "</div>" +
-    '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div class="panel-title">Cost reduction initiatives <span class="sub">baseline, target, owner and validated saving' + (can("masterWrite") ? " · open a row to edit" : "") + '</span></div><span style="flex:1"></span>' +
+      miniStat("Validated saving", money(t.saving), "evidence held for each entry", t.saving ? "ok" : "", "ini-saving") +
+      miniStat("Target achieved", ach + "%", t.done + " of " + DB.initiatives.length + " implemented", ach >= 100 ? "ok" : (ach > 0 ? "warn" : ""), "ini-done") + "</div>" +
+    '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><div class="panel-title">Cost reduction initiatives <span class="sub">baseline, target, owner and validated saving' + (can("masterWrite") ? " · open a row to edit" : "") + (ini.length !== DB.initiatives.length ? " · " + ini.length + " of " + DB.initiatives.length + " shown" : "") + '</span></div><span style="flex:1"></span>' +
       (can("masterWrite") ? '<button class="btn btn-sm btn-primary" data-act="add-initiative">' + ic("plus") + " Add initiative</button>" : "") + "</div>" +
       (DB.initiatives.length ? '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:29%"><col style="width:12%"><col style="width:13%"><col style="width:11%"><col style="width:10%"><col style="width:9%"><col style="width:9%"><col style="width:7%"></colgroup>' +
         '<thead><tr><th>Initiative</th><th>Area</th><th>Owner</th><th>Status</th><th class="num">Baseline</th><th class="num">Target</th><th class="num">Saved</th><th class="num">%</th></tr></thead><tbody>' +
-        DB.initiatives.map(function (x) {
+        ini.map(function (x) {
           const rate = x.target ? Math.round((x.saving / x.target) * 100) : 0;
           return '<tr' + (can("masterWrite") ? ' class="row-link" data-act="edit-initiative" data-id="' + x.id + '"' : "") + '><td><div class="cell-main trunc">' + esc(x.title) + '</div><div class="cell-sub trunc">started ' + esc(x.startDate || "—") + " · " + esc(x.notes || "") + "</div></td>" +
             '<td class="small trunc">' + esc(x.area) + '</td><td class="small trunc">' + esc(x.owner || "—") + "</td>" +
             '<td><span class="tag ' + (x.status === "Implemented" ? "ok" : (x.status === "Deferred" ? "bad" : "warn")) + '">' + esc(x.status) + "</span></td>" +
             '<td class="num" title="' + esc(money(x.baseline)) + '">' + moneyShort(x.baseline) + '</td><td class="num" title="' + esc(money(x.target)) + '">' + moneyShort(x.target) + '</td><td class="num" title="' + esc(money(x.saving)) + '">' + moneyShort(x.saving) + '</td>' +
             '<td class="num small">' + (x.target ? rate + "%" : "—") + "</td></tr>";
-        }).join("") + "</tbody></table></div>"
+        }).join("") + (ini.length ? "" : '<tr><td colspan="8" class="tbl-empty">No initiative with that status. Click the card again to clear the filter.</td></tr>') + "</tbody></table></div>"
         : '<div class="empty-state"><div class="es-title">No cost reduction initiative on file</div>Record the baseline, target, owner and evidence for each measure before claiming a saving.<div style="margin-top:12px">' +
           (can("masterWrite") ? '<button class="btn btn-sm btn-primary" data-act="add-initiative">' + ic("plus") + " Add the first initiative</button>" : "") + "</div></div>") +
       '<div class="panel-body" style="border-top:1px solid var(--line-2)"><div class="tiny muted">A saving is counted only when it can be measured against the pre-initiative baseline. Price increases avoided are not savings unless a valid baseline and quotation exist. Read with SOP-15.</div></div></div>';
@@ -8192,6 +8282,51 @@ function doSetupFlow() {
 
 /* ============================ 40. EVENT WIRING ============================ */
 let filterTimer = null;
+/* A stat card is the fastest filter: click it and the list below shows exactly that figure. */
+function cardClick(id) {
+  if (!UI.filters) UI.filters = {};
+  const f = UI.filters;
+  const on = cardOn(id);
+  const drop = function (k) { delete f[k]; };
+  const toggle = function (k, v) { if (on) drop(k); else f[k] = v; };
+  switch (id) {
+    case "parts-value":
+      if (on) drop("sort"); else { drop("stock"); f.sort = "value"; }
+      break;
+    case "parts-low": drop("stock"); if (!on) f.stock = "low"; break;
+    case "parts-out": drop("stock"); if (!on) f.stock = "out"; break;
+    case "parts-issued": drop("stock"); if (!on) f.stock = "issued"; break;
+    case "wo-open": toggle("status", "Open"); break;
+    case "wo-pending": toggle("approval", "Pending"); break;
+    case "wo-cost": if (on) drop("sort"); else f.sort = "cost"; break;
+    case "wo-downtime": if (on) drop("sort"); else f.sort = "downtime"; break;
+    case "pm-overdue": toggle("state", "overdue"); break;
+    case "pm-soon": toggle("state", "soon"); break;
+    case "pm-tolerance": toggle("state", "ok"); break;
+    case "fuel-litres": f.fsort = on ? "date-desc" : "litres"; break;
+    case "fuel-cost": f.fsort = on ? "date-desc" : "cost"; break;
+    case "ini-saving": toggle("isort", "saving"); break;
+    case "ini-done": toggle("istat", "Implemented"); break;
+    case "dash-assets": navigate("machines"); return;
+    case "dash-avail": gotoFiltered("machines", { status: "Under Maintenance" }); return;
+    case "dash-down": gotoFiltered("machines", { status: "Breakdown" }); return;
+    case "dash-wo": gotoFiltered("services", { status: "Open" }); return;
+    case "dash-pm": gotoFiltered("pm", { state: "overdue" }); return;
+    case "dash-fuel": gotoFiltered("fuel", { fsort: "cost" }); return;
+    default: return;
+  }
+  UI.page = 1;
+  rerenderView();
+  const panel = document.querySelector("#view .panel, #view .g-4");
+  if (panel && panel.scrollIntoView) { try { panel.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) { /* ignore */ } }
+}
+/* Jump to another section with a filter already applied */
+function gotoFiltered(view, filters) {
+  navigate(view);
+  UI.filters = filters || {};
+  rerenderView();
+  window.scrollTo(0, 0);
+}
 function setFilter(key, el) {
   if (!UI.filters) UI.filters = {};
   if (el.type === "checkbox") UI.filters[key] = el.checked;
@@ -8238,6 +8373,8 @@ function wireEvents() {
     }
     const navEl = t.closest("[data-nav]");
     if (navEl) { navigate(navEl.getAttribute("data-nav")); closeRail(); return; }
+    const cardEl = t.closest("[data-card]");
+    if (cardEl) { e.preventDefault(); cardClick(cardEl.getAttribute("data-card")); return; }
     const mEl = t.closest("[data-machine]");
     if (mEl) { navigate("machine", { id: mEl.getAttribute("data-machine") }); closeRail(); return; }
     const pgEl = t.closest("[data-page]");
@@ -8304,6 +8441,11 @@ function wireEvents() {
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") { closeModal(); closeReport(); }
+    if ((e.key === "Enter" || e.key === " ") && e.target && e.target.closest && e.target.closest("[data-card]") && e.target.tagName !== "INPUT") {
+      e.preventDefault();
+      cardClick(e.target.closest("[data-card]").getAttribute("data-card"));
+      return;
+    }
     if (e.key === "Enter") {
       if (e.target && e.target.id === "globalSearch") {
         const q = e.target.value.trim();
