@@ -3192,8 +3192,57 @@ function lastServiceRecord(m) {
   const rows = serviceLogs(m.id).filter(function (x) { return x.status !== "Open"; });
   return rows.length ? rows[rows.length - 1] : null;
 }
+var MLOG_SORTS = [
+  ["date-desc", "Date · newest first"],
+  ["date-asc", "Date · oldest first"],
+  ["operator", "Operator · A to Z"],
+  ["used", "Operating hours · high to low"],
+  ["idle", "Idle hours · high to low"],
+  ["down", "Breakdown hours · high to low"],
+  ["code", "Machine code · A to Z"]
+];
+var MLOG_SORT = { machine: "date-desc", fleet: "date-desc" };
+function mlogSortSelect(id, scope, mode) {
+  return '<select class="sel" id="' + id + '" data-mlog-sort="' + scope + '">' + MLOG_SORTS.filter(function (o) {
+    return scope === "fleet" || o[0] !== "code";
+  }).map(function (o) {
+    return '<option value="' + o[0] + '"' + (mode === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
+  }).join("") + "</select>";
+}
+function mlogUsedMap(asc) {
+  const map = {};
+  asc.forEach(function (l, i) {
+    let u = logUsed(l);
+    if ((u === null || u === undefined) && i > 0) u = Math.max(0, Number(l.reading) - Number(asc[i - 1].reading));
+    map[l.id] = u === null || u === undefined ? null : u;
+  });
+  return map;
+}
+function sortMeterLogs(list, mode, machineOf) {
+  const key = mode || "date-desc";
+  const arr = list.slice();
+  const codeOf = function (l) { return machineOf ? String(machineOf(l) || "") : ""; };
+  const tie = function (a, b) { return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); };
+  arr.sort(function (a, b) {
+    if (key === "date-asc") return -tie(a, b);
+    if (key === "operator") return String(a.operator || "~").localeCompare(String(b.operator || "~")) || tie(a, b);
+    if (key === "code") return codeOf(a).localeCompare(codeOf(b)) || tie(a, b);
+    if (key === "idle") return (Number(b.idle) || 0) - (Number(a.idle) || 0) || tie(a, b);
+    if (key === "down") return (Number(b.down) || 0) - (Number(a.down) || 0) || tie(a, b);
+    if (key === "used") return (Number(b.__used) || 0) - (Number(a.__used) || 0) || tie(a, b);
+    return tie(a, b);
+  });
+  return arr;
+}
 function mtLogs(m) {
-  const rows = meterLogRows(m.id).slice().reverse();
+  const asc = meterLogRows(m.id);
+  const usedMap = mlogUsedMap(asc);
+  const rows = sortMeterLogs(asc.map(function (l) {
+    const c = {};
+    Object.keys(l).forEach(function (k) { c[k] = l[k]; });
+    c.__used = usedMap[l.id] === null ? 0 : usedMap[l.id];
+    return c;
+  }), MLOG_SORT.machine);
   const latest = latestMeterLog(m);
   const u30 = meterUsage(m, 30);
   const last = lastServiceRecord(m);
@@ -3201,13 +3250,18 @@ function mtLogs(m) {
   const loggedUse = sum(rows, function (l) { const u = logUsed(l); return u === null ? 0 : u; });
   const idle = sum(rows, function (l) { return Number(l.idle) || 0; });
   const down = sum(rows, function (l) { return Number(l.down) || 0; });
+  const viewUse = sum(asc, function (l) { const u = usedMap[l.id]; return u === null ? 0 : u; });
+  const daySet = {};
+  asc.forEach(function (l) { daySet[l.date] = 1; });
+  const dayCount = Object.keys(daySet).length;
+  const perDay = dayCount ? viewUse / dayCount : 0;
   return '<div class="kpi-strip eight">' +
       '<div class="kpi"><div class="kpi-label">Latest reading</div><div class="kpi-value">' + meterFmt(m.meter) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (latest ? "as of " + esc(latest.date) : "no daily log yet") + "</div></div>" +
       '<div class="kpi"><div class="kpi-label">Since last service</div><div class="kpi-value">' + (since === null ? "—" : meterFmt(since)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">' + (last ? esc(last.wo) + " · " + esc(last.date) : "no closed work order") + "</div></div>" +
       '<div class="kpi"><div class="kpi-label">Last 30 days</div><div class="kpi-value">' + (u30.dist === null ? "—" : num(u30.dist)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">from daily readings</div></div>' +
       '<div class="kpi"><div class="kpi-label">Average per day</div><div class="kpi-value">' + (u30.perDay === null ? "—" : num(u30.perDay, 1)) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">last 30 days</div></div>' +
       '<div class="kpi"><div class="kpi-label">Daily entries</div><div class="kpi-value">' + num(rows.length) + '</div><div class="kpi-note">newest first</div></div>' +
-      '<div class="kpi"><div class="kpi-label">Shift use logged</div><div class="kpi-value">' + num(loggedUse, 1) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">from opening readings</div></div>' +
+      '<div class="kpi"><div class="kpi-label">' + (meterUnit(m) === "km" ? "Distance logged" : "Operating hours logged") + '</div><div class="kpi-value">' + num(loggedUse, 1) + '<span class="tiny muted"> ' + meterUnit(m) + '</span></div><div class="kpi-note">from opening readings</div></div>' +
       '<div class="kpi"><div class="kpi-label">Idle hours</div><div class="kpi-value">' + num(idle, 1) + '<span class="tiny muted"> h</span></div><div class="kpi-note">running without work</div></div>' +
       '<div class="kpi"><div class="kpi-label">Breakdown hours</div><div class="kpi-value">' + num(down, 1) + '<span class="tiny muted"> h</span></div><div class="kpi-note">lost on these shifts</div></div>' +
     "</div>" +
@@ -3217,20 +3271,25 @@ function mtLogs(m) {
       '<button class="btn btn-sm" data-act="export-meter-logs" data-id="' + m.id + '">' + ic("download") + " CSV</button>" +
       (can("dataWrite") ? '<button class="btn btn-sm" data-act="import-meters-excel" data-id="' + m.id + '">' + ic("upload") + " Import</button>" : "") +
       '<button class="btn btn-sm" data-act="excel-template" data-kind="meters" data-id="' + m.id + '">Template</button></div>' +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:11%"><col style="width:6%"><col style="width:12%"><col style="width:9%"><col style="width:9%"><col style="width:7%"><col style="width:6%"><col style="width:6%"><col style="width:26%"><col style="width:8%"></colgroup>' +
-    '<thead><tr><th>Date</th><th>Shift</th><th>Operator</th><th class="num">Opening</th><th class="num">Closing</th><th class="num">Used</th><th class="num">Idle</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
+    '<div class="filter-bar" style="border-bottom:1px solid var(--line-2)">' +
+      '<span class="tiny muted" style="font-weight:600;letter-spacing:.06em">SORT</span>' +
+      mlogSortSelect("mlogSortM", "machine", MLOG_SORT.machine) +
+      '<span style="flex:1"></span>' +
+      '<span class="small muted">' + (meterUnit(m) === "km" ? "Distance" : "Operating hours") + ' in view · <b>' + num(viewUse, 1) + " " + meterUnit(m) +
+        '</b> over ' + num(dayCount) + " " + (dayCount === 1 ? "day" : "days") + ' · <b>' + num(perDay, 1) + " " + meterUnit(m) + "/day</b></span></div>" +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:11%"><col style="width:6%"><col style="width:12%"><col style="width:9%"><col style="width:9%"><col style="width:8%"><col style="width:6%"><col style="width:6%"><col style="width:23%"><col style="width:10%"></colgroup>' +
+    '<thead><tr><th>Date</th><th>Shift</th><th>Operator</th><th class="num">Opening</th><th class="num">Closing</th><th class="num">' + (meterUnit(m) === "km" ? "Distance" : "Operating") + '</th><th class="num">Idle</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (l, i) {
-      const prev = rows[i + 1];
-      let used = logUsed(l);
-      if (used === null && prev) used = Math.max(0, l.reading - prev.reading);
+      const used = usedMap[l.id];
       return "<tr><td>" + esc(l.date) + '</td><td class="small">' + esc(l.shift || "—") + '</td><td class="small trunc">' + esc(l.operator || "—") +
         '</td><td class="num">' + (l.openReading === null || l.openReading === undefined ? "—" : meterFmt(l.openReading)) + '</td><td class="num">' + meterFmt(l.reading) + " " + meterUnit(m) +
-        '</td><td class="num">' + (used === null ? "—" : meterFmt(used)) + '</td><td class="num">' + num(l.idle || 0, 1) +
+        '</td><td class="num">' + (used === null ? "—" : meterFmt(used) + " " + meterUnit(m)) + '</td><td class="num">' + num(l.idle || 0, 1) +
         '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
-        '</div></td><td class="num">' + (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '">Delete</button>' : '<span class="muted">—</span>') + "</td></tr>";
+        '</div></td><td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-meter-log" data-id="' + l.id + '" title="Edit this daily log">' + ic("edit") + "</button> " : "") +
+        (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '" title="Delete this daily log">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
     }).join("") : '<tr><td colspan="10" class="tbl-empty">No daily entries for this machine. Log the shift to start the history.</td></tr>') +
     "</tbody></table></div>" +
-    '<div class="panel-foot">Opening and closing readings give the shift use; idle and breakdown hours come from the same entry. The latest closing reading drives the machine dashboard, PM due points and the register. The log keeps the most recent 24 entries per machine — export CSV regularly for a permanent record.</div></div>';
+    '<div class="panel-foot">Opening and closing readings give the shift use — the operating hours for that day; idle and breakdown hours come from the same entry. The latest closing reading drives the machine dashboard, PM due points and the register. The log keeps the most recent 24 entries per machine — export CSV regularly for a permanent record.</div></div>';
 }
 function mtParts(m) {
   const rows = [];
@@ -4352,31 +4411,37 @@ function meterSync(typeSelId, meterId, expId) {
   sel.addEventListener("change", sync);
   sync();
 }
-function meterLogModal(machineId) {
+function meterLogModal(machineId, logId) {
   if (!can("dataWrite")) { toast("Your role cannot record daily logs.", "err"); return; }
   const live = DB.machines.filter(function (m) { return m.status !== "Retired"; });
   if (!live.length) { toast("No machines on the register.", "err"); return; }
-  const chosen = machineId ? machineById(machineId) : null;
+  const editing = logId ? DB.meterLogs.find(function (l) { return l.id === logId; }) : null;
+  if (logId && !editing) { toast("Daily log not found.", "err"); return; }
+  const chosen = editing ? machineById(editing.machineId) : (machineId ? machineById(machineId) : null);
   if (chosen && !live.some(function (m) { return m.id === chosen.id; })) live.unshift(chosen);
   const opts = [["", "Select machine"]].concat(live.map(function (m) {
     return [m.id, m.code + " · " + m.type + " · " + m.site];
   }));
+  const siteList = DB.settings.sites.slice();
+  const editSite = editing ? (editing.site || (chosen && chosen.site) || "") : (chosen ? chosen.site : (DB.settings.sites[0] || "Main store"));
+  if (editSite && siteList.indexOf(editSite) < 0) siteList.unshift(editSite);
   const body = '<div class="info-box" id="mlInfo">' + (chosen ? meterInfoText(chosen) : "Choose the machine, then record the shift: opening and closing meter, idle and downtime, and the work performed.") + "</div>" +
     '<div class="form-grid">' +
     fsel("mlMachine", "Machine", opts, chosen ? chosen.id : "", true) +
-    fld("mlDate", "Log date", todayISO(), "date") +
-    fsel("mlShift", "Shift", ["Day", "Night", "General"], "Day") +
-    fldList("mlOperator", "Operator", chosen ? (chosen.operator || "") : "", operatorList(), "") +
-    fsel("mlSite", "Site", DB.settings.sites.slice(), chosen ? chosen.site : (DB.settings.sites[0] || "Main store")) +
-    fld("mlOpen", "Opening meter (optional)", "", "number", "Start reading for the shift. Leave blank if only the closing reading is known", ' step="0.1"') +
-    fld("mlReading", "Closing meter reading", "", "number", "Must be equal to or above the previous closing reading. This becomes the machine dashboard meter", ' step="0.1"') +
-    fld("mlIdle", "Idle hours", "", "number", "Time running without productive work", ' step="0.1"') +
-    fld("mlDown", "Breakdown hours", "", "number", "Time lost to a breakdown during this shift", ' step="0.1"') +
-    fta("mlWork", "Work performed / activity", "", 2, true) +
-    fta("mlNotes", "Notes or issues", "", 2, true) +
+    fld("mlDate", "Log date", editing ? editing.date : todayISO(), "date") +
+    fsel("mlShift", "Shift", ["Day", "Night", "General"], editing ? (editing.shift || "Day") : "Day") +
+    fldList("mlOperator", "Operator", editing ? (editing.operator && editing.operator !== "—" ? editing.operator : "") : (chosen ? (chosen.operator || "") : ""), operatorList(), "") +
+    fsel("mlSite", "Site", siteList, editSite) +
+    fld("mlOpen", "Opening meter (optional)", editing && editing.openReading !== null && editing.openReading !== undefined ? editing.openReading : "", "number", "Start reading for the shift. Leave blank if only the closing reading is known", ' step="0.1"') +
+    fld("mlReading", "Closing meter reading", editing ? editing.reading : "", "number", "Must be equal to or above the previous closing reading. This becomes the machine dashboard meter", ' step="0.1"') +
+    fld("mlIdle", "Idle hours", editing ? (editing.idle || 0) : "", "number", "Time running without productive work", ' step="0.1"') +
+    fld("mlDown", "Breakdown hours", editing ? (editing.down || 0) : "", "number", "Time lost to a breakdown during this shift", ' step="0.1"') +
+    fta("mlWork", "Work performed / activity", editing ? (editing.work || "") : "", 2, true) +
+    fta("mlNotes", "Notes or issues", editing ? (editing.notes || "") : "", 2, true) +
     "</div>";
   openModal({
-    title: "Add daily machine log", wide: true, body: body, saveLabel: "Save daily log",
+    title: editing ? "Edit daily log · " + esc(editing.date) + (machineById(editing.machineId) ? " · " + esc(machineById(editing.machineId).code) : "") : "Add daily machine log",
+    wide: true, body: body, saveLabel: editing ? "Save changes" : "Save daily log",
     onSave: function () {
       const m = machineById(val("mlMachine"));
       if (!m) return "Select the machine.";
@@ -4398,12 +4463,43 @@ function meterLogModal(machineId) {
       const down = downRaw === "" ? 0 : Number(downRaw);
       if (!isFinite(idle) || idle < 0) return "Idle hours must be zero or a positive number.";
       if (!isFinite(down) || down < 0) return "Breakdown hours must be zero or a positive number.";
-      const rows = meterLogRows(m.id);
-      const latest = rows.length ? rows[rows.length - 1] : null;
-      if (latest && date < latest.date) return "The date is before the latest log (" + latest.date + "). Record entries in date order.";
-      if (latest && opening !== null && opening < latest.reading) return "The opening meter is below the latest closing reading of " + meterFmt(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
-      if (latest && reading < latest.reading) return "The closing reading is below the latest reading of " + meterFmt(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
-      if (latest && reading === latest.reading && date === latest.date) return "That closing reading is already recorded for " + date + ".";
+      const all = meterLogRows(m.id);
+      if (editing) {
+        const others = all.filter(function (l) { return l.id !== editing.id; });
+        const before = others.filter(function (l) { return l.date <= date; }).pop();
+        const after = others.filter(function (l) { return l.date > date; })[0];
+        if (before && reading < before.reading) return "The closing reading is below the log before it (" + before.date + " · " + meterFmt(before.reading) + " " + meterUnit(m) + "). Raise the reading or fix the earlier entry first.";
+        if (after && reading > after.reading) return "The closing reading is above the log after it (" + after.date + " · " + meterFmt(after.reading) + " " + meterUnit(m) + "). The meter cannot run backwards on a later date.";
+        if (before && opening !== null && opening < before.reading) return "The opening meter is below the log before it (" + before.date + " · " + meterFmt(before.reading) + " " + meterUnit(m) + ").";
+        if (before && before.date === date && before.reading === reading) return "Another entry already records that closing reading for " + date + ".";
+      } else {
+        const latest = all.length ? all[all.length - 1] : null;
+        if (latest && date < latest.date) return "The date is before the latest log (" + latest.date + "). Record entries in date order.";
+        if (latest && opening !== null && opening < latest.reading) return "The opening meter is below the latest closing reading of " + meterFmt(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
+        if (latest && reading < latest.reading) return "The closing reading is below the latest reading of " + meterFmt(latest.reading) + " " + meterUnit(m) + ". Check the meter and try again.";
+        if (latest && reading === latest.reading && date === latest.date) return "That closing reading is already recorded for " + date + ".";
+      }
+      if (editing) {
+        const fromId = editing.machineId;
+        editing.machineId = m.id;
+        editing.date = date;
+        editing.reading = round1(reading);
+        editing.openReading = opening === null ? null : round1(opening);
+        editing.shift = val("mlShift") || "Day";
+        editing.idle = Math.round(idle * 10) / 10;
+        editing.down = Math.round(down * 10) / 10;
+        editing.work = val("mlWork");
+        editing.operator = val("mlOperator") || "—";
+        editing.site = val("mlSite") || m.site;
+        editing.notes = val("mlNotes");
+        editing.updatedAt = nowISO();
+        if (fromId !== m.id) syncMachineMeterFromLogs(machineById(fromId));
+        syncMachineMeterFromLogs(m);
+        trimMeterLogs();
+        audit("UPDATE", "meterLog", m.id, "Edited daily log " + date + " · closing " + meterFmt(reading) + " " + meterUnit(m));
+        toast("Daily log updated for " + m.code, "ok");
+        return;
+      }
       DB.meterLogs.push({
         id: uid("ml"), machineId: m.id, date: date, reading: round1(reading),
         openReading: opening === null ? null : round1(opening),
@@ -4464,25 +4560,51 @@ function removeMeterLog(id) {
   render();
   toast("Daily log deleted.", "ok");
 }
+function fleetMeterLogRows() {
+  const all = [];
+  DB.machines.forEach(function (m) {
+    const asc = meterLogRows(m.id);
+    const usedMap = mlogUsedMap(asc);
+    asc.forEach(function (l) {
+      const c = {};
+      Object.keys(l).forEach(function (k) { c[k] = l[k]; });
+      c.__used = usedMap[l.id] === null ? 0 : usedMap[l.id];
+      c.__code = m.code;
+      c.__unit = meterUnit(m);
+      all.push(c);
+    });
+  });
+  DB.meterLogs.forEach(function (l) {
+    if (machineById(l.machineId)) return;
+    const c = {};
+    Object.keys(l).forEach(function (k) { c[k] = l[k]; });
+    c.__used = 0; c.__code = ""; c.__unit = "h";
+    all.push(c);
+  });
+  return all;
+}
 function openMeterLogs() {
-  const rows = meterLogRows().slice().reverse().slice(0, 250);
+  const all = fleetMeterLogRows();
+  const rows = sortMeterLogs(all, MLOG_SORT.fleet, function (l) { return l.__code; }).slice(0, 250);
   const body = '<div class="filter-bar" style="border-bottom:1px solid var(--line-2)">' +
+      mlogSortSelect("mlogSortF", "fleet", MLOG_SORT.fleet) +
       '<div class="small muted" style="flex:1">Newest 250 operational entries across the fleet. Opening and closing readings, shift use, idle and downtime sit in one record.</div>' +
       (can("dataWrite") ? '<button class="btn btn-sm btn-primary" data-act="meter-log">' + ic("gauge") + " Add daily log</button>" : "") +
       '<button class="btn btn-sm" data-act="daily-log-report">' + ic("book") + " Daily log report</button>" +
       '<button class="btn btn-sm" data-act="export-meter-logs">' + ic("download") + " Export CSV</button>" +
       (can("dataWrite") ? '<button class="btn btn-sm" data-act="import-meters-excel">' + ic("upload") + " Excel import</button>" : "") +
       '<button class="btn btn-sm" data-act="excel-template" data-kind="meters">Template</button></div>' +
-    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:7%"><col style="width:15%"><col style="width:11%"><col style="width:7%"><col style="width:8%"><col style="width:18%"><col style="width:10%"></colgroup>' +
-    '<thead><tr><th>Date</th><th>Machine / site</th><th>Shift</th><th>Operator</th><th class="num">Closing</th><th class="num">Used</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:9%"><col style="width:15%"><col style="width:7%"><col style="width:15%"><col style="width:11%"><col style="width:9%"><col style="width:7%"><col style="width:17%"><col style="width:10%"></colgroup>' +
+    '<thead><tr><th>Date</th><th>Machine / site</th><th>Shift</th><th>Operator</th><th class="num">Closing</th><th class="num">Operating</th><th class="num">Down</th><th>Work / notes</th><th class="num">Actions</th></tr></thead><tbody>' +
     (rows.length ? rows.map(function (l) {
       const m = machineById(l.machineId) || {};
-      const used = logUsed(l);
+      const used = l.__used;
       return "<tr><td>" + esc(shortDate(l.date)) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(l.site || m.site || "—") + '</div></td><td class="small">' + esc(l.shift || "—") +
         '</td><td class="small trunc">' + esc(l.operator || "—") +
-        '</td><td class="num">' + meterFmt(l.reading) + " " + (m.meterType === "KM" ? "km" : "h") + '</td><td class="num">' + (used === null ? "—" : meterFmt(used)) +
-        '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
-        '</div></td><td class="num">' + (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '">Delete</button>' : '<span class="muted">—</span>') + "</td></tr>";
+        '</td><td class="num">' + meterFmt(l.reading) + " " + (m.meterType === "KM" ? "km" : "h") +
+        '</td><td class="num">' + meterFmt(used) + " " + l.__unit + '</td><td class="num">' + num(l.down || 0, 1) + '</td><td class="small"><div>' + esc(l.work || "—") + '</div><div class="cell-sub">' + esc(l.notes || "") +
+        '</div></td><td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-meter-log" data-id="' + l.id + '" title="Edit this daily log">' + ic("edit") + "</button> " : "") +
+        (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-meter-log" data-id="' + l.id + '" title="Delete this daily log">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
     }).join("") : '<tr><td colspan="9" class="tbl-empty">No daily entries yet.</td></tr>') +
     "</tbody></table></div>";
   openModal({ title: "Daily machine logs", wide: true, body: body, hideSave: true });
@@ -7614,6 +7736,12 @@ function handleAction(act, el, id) {
     case "export-machines": exportMachines(); return;
     case "meter-log": meterLogModal(id || ""); return;
     case "meter-logs": openMeterLogs(); return;
+    case "edit-meter-log": {
+      const lg = DB.meterLogs.find(function (x) { return x.id === id; });
+      if (!lg) { toast("Daily log not found.", "err"); return; }
+      meterLogModal(lg.machineId, lg.id);
+      return;
+    }
     case "del-meter-log": removeMeterLog(id || ""); return;
     case "export-meter-logs": exportMeterLogsCSV(id || ""); return;
     case "maintenance-report": openMaintenanceReport(id || ""); return;
@@ -7938,6 +8066,17 @@ function wireEvents() {
     if (!el || !el.getAttribute) return;
     const key = el.getAttribute("data-f");
     if (key) { setFilter(key, el); rerenderView(); return; }
+    const msort = el.getAttribute("data-mlog-sort");
+    if (msort) {
+      MLOG_SORT[msort === "fleet" ? "fleet" : "machine"] = el.value;
+      if (msort === "fleet") { openMeterLogs(); }
+      else {
+        const back = document.getElementById("modalBack");
+        if (back) closeModal();
+        render();
+      }
+      return;
+    }
     if (el.id === "importFile" && el.files && el.files[0]) importJSONFile(el.files[0]);
     if (el.id === "excelImportFile" && el.files && el.files[0]) { handleExcelFile(el.files[0]); return; }
     if (el.getAttribute("data-excel-map") !== null && IMPORT) {
