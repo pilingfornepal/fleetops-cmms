@@ -3338,6 +3338,21 @@ function mtFuel(m) {
   });
   const rows = list;
   const f = fuelStats(m, 365);
+  /* ---- figures for the strip, taken from the same rows the ledger shows ---- */
+  const vLitres = sum(rows, function (x) { return Number(x.liters) || 0; });
+  const vCost = sum(rows, function (x) { return Number(x.cost) || 0; });
+  const fills = rows.length;
+  const avgPerFill = fills ? vLitres / fills : 0;
+  let vDist = 0, vCons = 0;
+  asc.forEach(function (x, i) {
+    if (i === 0) return;
+    const d = (Number(x.meter) || 0) - (Number(asc[i - 1].meter) || 0);
+    if (d > 0) { vDist += d; vCons += Number(x.liters) || 0; }
+  });
+  const vRate = vDist > 0 ? vCons / vDist : 0;
+  const vStd = Number(m.expCons) || 0;
+  const vVar = vRate && vStd ? ((vRate - vStd) / vStd) * 100 : null;
+  const lastFill = asc.length ? asc[asc.length - 1] : null;
   const siteSel = '<select class="sel" data-f="flsite" title="Show only the fuel issued at one site">' +
     '<option value=""' + (siteF === "" ? " selected" : "") + ">Site: all sites</option>" +
     fuelSites.map(function (s) { return '<option value="' + esc(s) + '"' + (siteF === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>";
@@ -3345,7 +3360,16 @@ function mtFuel(m) {
     [["date-desc", "Date · newest first"], ["date-asc", "Date · oldest first"], ["site", "Site · A to Z"], ["station", "Station · A to Z"], ["litres", "Litres · high to low"], ["cost", "Cost · high to low"]].map(function (o) {
       return '<option value="' + o[0] + '"' + (sortF === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
     }).join("") + "</select>";
-  return '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel ledger <span class="sub">' + num(rows.length) + " entries" + (siteF ? " at " + esc(siteF) : "") + " · " + (sortF === "date-asc" ? "oldest first" : "newest first") + "</span></div><span style=\"flex:1\"></span>" +
+  return '<div class="kpi-strip eight">' +
+      '<div class="kpi"><div class="kpi-label">Total fuel</div><div class="kpi-value">' + num(vLitres, 1) + '<span class="tiny muted"> L</span></div><div class="kpi-note">' + num(fills) + " refuel" + (fills === 1 ? "" : "s") + (siteF ? " · " + esc(siteF) : " · all sites") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Fuel cost</div><div class="kpi-value">' + money(vCost) + '</div><div class="kpi-note">' + (fills ? money(vCost / fills) + " per refuel" : "no cost recorded") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Average price</div><div class="kpi-value">' + (vLitres ? num(vCost / vLitres, 1) : "—") + '<span class="tiny muted"> /L</span></div><div class="kpi-note">paid across these entries</div></div>' +
+      '<div class="kpi"><div class="kpi-label">Average per refuel</div><div class="kpi-value">' + (fills ? num(avgPerFill, 1) : "—") + '<span class="tiny muted"> L</span></div><div class="kpi-note">total litres ÷ refuels</div></div>' +
+      '<div class="kpi"><div class="kpi-label">Measured consumption</div><div class="kpi-value">' + (vRate ? num(vRate, 2) : "—") + '<span class="tiny muted"> ' + fuelRateText(m) + '</span></div><div class="kpi-note">' + (vDist ? "over " + num(vDist) + " " + meterUnit(m) + " driven" : "needs two refuels with meter") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Variance vs standard</div><div class="kpi-value ' + (vVar === null ? "" : (Math.abs(vVar) > 15 ? "bad" : "ok")) + '">' + (vVar === null ? "—" : (vVar > 0 ? "+" : "") + num(vVar, 1) + "%") + '</div><div class="kpi-note">' + (vStd ? "standard " + num(vStd, 2) + " " + fuelRateText(m) : "no standard set on the asset") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Last refuel</div><div class="kpi-value" style="font-size:18px">' + (lastFill ? esc(shortDate(lastFill.date)) : "—") + '</div><div class="kpi-note">' + (lastFill ? esc(lastFill.site || m.site || "site not recorded") + " · " + num(lastFill.liters, 1) + " L" : "no fuel issued yet") + "</div></div>" +
+    "</div>" +
+    '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel ledger <span class="sub">' + num(rows.length) + " entries" + (siteF ? " at " + esc(siteF) : "") + " · " + (sortF === "date-asc" ? "oldest first" : "newest first") + "</span></div><span style=\"flex:1\"></span>" +
     siteSel + sortSel +
     '<button class="btn btn-sm" data-act="export-fuel">' + ic("download") + " CSV</button>" +
     (can("dataWrite") ? '<button class="btn btn-sm" data-act="import-fuel-excel" data-id="' + m.id + '">' + ic("upload") + " Import</button>" : "") +
@@ -3646,44 +3670,72 @@ function viewFuel() {
   });
   const litres = sum(rows, function (x) { return x.liters; });
   const cost = sum(rows, function (x) { return x.cost; });
+  const fills = rows.length;
+  const avgPerFill = fills ? litres / fills : 0;
+  /* Measured burn rate, split by meter type so plant and vehicles are never averaged together. */
+  let plantDist = 0, plantLitres = 0, roadDist = 0, roadLitres = 0, varSum = 0, varN = 0;
+  DB.machines.forEach(function (m) {
+    if (m.status === "Retired") return;
+    if (fsite && (m.site || "") !== fsite) return;
+    const st = fuelStats(m, days);
+    if (!st.dist) return;
+    if (meterUnit(m) === "km") { roadDist += st.dist; roadLitres += st.cons * st.dist; }
+    else { plantDist += st.dist; plantLitres += st.cons * st.dist; }
+    if (st.variance) { varSum += st.variance; varN++; }
+  });
+  const plantRate = plantDist > 0 ? plantLitres / plantDist : 0;
+  const roadRate = roadDist > 0 ? roadLitres / roadDist : 0;
+  const avgVar = varN ? varSum / varN : null;
+  const allRows = DB.fuel.filter(function (x) { return !fsite || fSite(x) === fsite; });
+  const outside = allRows.length - rows.length;
+  const cap = UI.filters.fuelAll ? rows.length : 60;
+  const shown = rows.slice(0, cap);
   const outliers = DB.machines.filter(function (m) { return m.status !== "Retired"; }).map(function (m) {
     return { m: m, f: fuelStats(m, days) };
   }).filter(function (x) { return x.f.cons && Math.abs(x.f.variance) > 15 && x.f.dist > 5; })
     .sort(function (a, b) { return Math.abs(b.f.variance) - Math.abs(a.f.variance); });
-  const opt = function (v, cur) { return "<option" + (String(cur) === String(v) ? " selected" : "") + ' value="' + v + '">' + v + " days</option>"; };
+  const opt = function (v, cur, label) { return "<option" + (String(cur) === String(v) ? " selected" : "") + ' value="' + v + '">' + (label || v + " days") + "</option>"; };
 
   return pageHead("Fuel log", "Every litre issued, by machine and meter reading. Consumption is the litres between refuels divided by the meter movement.",
       '<button class="btn" data-act="export-fuel">' + ic("download") + ' Export CSV</button>' +
       (can("dataWrite") ? '<button class="btn" data-act="import-fuel-excel">' + ic("upload") + ' Excel import</button>' : "") +
       '<button class="btn" data-act="excel-template" data-kind="fuel">Template</button>' +
       '<button class="btn btn-primary" data-act="fleet-fuel-report">' + ic("print") + " Fuel report</button>") +
-    '<div class="kpi-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
-      kpiCard("Litres, " + days + " days", num(litres), num(rows.length) + " entries", "", "fuel-litres") +
-      kpiCard("Fuel cost", num(cost), money(cost / Math.max(1, days) * 30) + " per month", "", "fuel-cost") +
-      '<div class="kpi"><div class="kpi-label">Average price</div><div class="kpi-value">' + (litres ? num(cost / litres, 1) : "—") + '</div><div class="kpi-note">per litre</div></div>' +
+    '<div class="kpi-strip eight">' +
+      kpiCard("Total fuel", num(litres, 1) + "", num(fills) + " refuels · " + (days >= 3650 ? "all time" : days + " days"), "", "fuel-litres") +
+      kpiCard("Fuel cost", num(cost), money(cost / Math.max(1, Math.min(days, 3650)) * 30) + " per month", "", "fuel-cost") +
+      '<div class="kpi"><div class="kpi-label">Average price</div><div class="kpi-value">' + (litres ? num(cost / litres, 1) : "—") + '<span class="tiny muted"> /L</span></div><div class="kpi-note">weighted on litres issued</div></div>' +
+      '<div class="kpi"><div class="kpi-label">Average per refuel</div><div class="kpi-value">' + (fills ? num(avgPerFill, 1) : "—") + '<span class="tiny muted"> L</span></div><div class="kpi-note">total litres ÷ refuels</div></div>' +
+      '<div class="kpi"><div class="kpi-label">Plant rate</div><div class="kpi-value">' + (plantRate ? num(plantRate, 2) : "—") + '<span class="tiny muted"> L/h</span></div><div class="kpi-note">' + (plantDist ? "over " + num(plantDist) + " hour-meter hours" : "needs two refuels with meter") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Vehicle rate</div><div class="kpi-value">' + (roadRate ? num(roadRate, 2) : "—") + '<span class="tiny muted"> L/km</span></div><div class="kpi-note">' + (roadDist ? "over " + num(roadDist) + " km driven" : "needs two refuels with odometer") + "</div></div>" +
+      '<div class="kpi"><div class="kpi-label">Average variance</div><div class="kpi-value ' + (avgVar === null ? "" : (Math.abs(avgVar) > 15 ? "bad" : "ok")) + '">' + (avgVar === null ? "—" : (avgVar > 0 ? "+" : "") + num(avgVar, 1) + "%") + '</div><div class="kpi-note">' + num(varN) + " machines with a standard</div></div>" +
       '<div class="kpi"><div class="kpi-label">Outliers</div><div class="kpi-value ' + (outliers.length ? "bad" : "ok") + '">' + outliers.length + '</div><div class="kpi-note">beyond ±15% of standard</div></div></div>' +
     '<div class="dash-grid"><div class="dash-col">' +
       '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel spend by month</div><span style="flex:1"></span>' +
-        '<select class="sel" data-f="days">' + opt(30, days) + opt(90, days) + opt(365, days) + "</select></div>" +
+        '<select class="sel" data-f="days">' + opt(30, days) + opt(90, days) + opt(365, days) + opt(3650, days, "All time") + "</select></div>" +
         '<div class="panel-body">' + svgBar(series, { height: 170, label: "Fuel spend" }) + "</div></div>" +
-      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + expenses(rows.length, days) + (fsite ? " · " + esc(fsite) : "") + "</span></div><span style=\"flex:1\"></span>" +
+      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + (days >= 3650 ? num(rows.length) + " entries · all time" : expenses(rows.length, days)) + (fsite ? " · " + esc(fsite) : "") + "</span></div><span style=\"flex:1\"></span>" +
         '<select class="sel" data-f="fsite" title="Show only the fuel issued at one site">' + '<option value=""' + (fsite === "" ? " selected" : "") + ">Site: all sites</option>" +
           (DB.settings.sites || []).slice().sort().map(function (s) { return '<option value="' + esc(s) + '"' + (fsite === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>" +
         '<select class="sel" data-f="fsort">' + [["date-desc", "Date · newest first"], ["date-asc", "Date · oldest first"], ["site", "Site · A to Z"], ["code", "Machine code · A to Z"], ["station", "Fuel station · A to Z"], ["litres", "Litres · high to low"], ["cost", "Cost · high to low"]].map(function (o) {
           return '<option value="' + o[0] + '"' + (fsort === o[0] ? " selected" : "") + ">Sort: " + o[1] + "</option>";
         }).join("") + "</select></div>" +
-        bulkBar("fuel", rows.slice(0, 60).map(function (x) { return x.id; }), { edit: can("dataWrite"), del: can("del") }) +
+        bulkBar("fuel", shown.map(function (x) { return x.id; }), { edit: can("dataWrite"), del: can("del") }) +
         '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:3%"><col style="width:9%"><col style="width:11%"><col style="width:14%"><col style="width:9%"><col style="width:9%"><col style="width:9%"><col style="width:13%"><col style="width:12%"><col style="width:11%"></colgroup>' +
-        '<thead><tr>' + selHead("fuel", rows.slice(0, 60).map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Site</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th><th class="num">Actions</th></tr></thead><tbody>' +
-        (rows.length ? rows.slice(0, 60).map(function (x) {
+        '<thead><tr>' + selHead("fuel", shown.map(function (x) { return x.id; })) + '<th>Date</th><th>Machine</th><th>Site</th><th class="num">Litres</th><th class="num">Cost</th><th class="num">Meter</th><th>Station</th><th>Invoice</th><th class="num">Actions</th></tr></thead><tbody>' +
+        (shown.length ? shown.map(function (x) {
           const m = machineById(x.machineId) || {};
           return '<tr class="row-link' + (selHas("fuel", x.id) ? " selrow" : "") + '" data-machine="' + x.machineId + '">' + selCell("fuel", x.id) + '<td class="small nowrap">' + esc(x.date) + '</td><td><div class="cell-code">' + esc(m.code || "—") + '</div><div class="cell-sub">' + esc(m.type || "") + "</div></td>" +
             '<td class="small trunc" title="' + esc(fSite(x)) + '">' + esc(fSite(x) || "—") + '</td><td class="num">' + num(x.liters, 1) + '</td><td class="num">' + num(x.cost) + '</td>' +
             '<td class="num">' + meterFmt(x.meter) + '</td><td class="small trunc" title="' + esc(x.station) + '">' + esc(x.station) + '</td><td class="small mono nowrap">' + esc(x.invoice) + "</td>" +
             '<td class="num nowrap">' + (can("dataWrite") ? '<button class="btn btn-sm" data-act="edit-fuel" data-id="' + x.id + '" title="Edit this fuel entry">' + ic("edit") + "</button> " : "") +
             (can("del") ? '<button class="btn btn-sm btn-danger" data-act="del-fuel" data-id="' + x.id + '" title="Delete this fuel entry">' + ic("trash") + "</button>" : (can("dataWrite") ? "" : '<span class="muted">—</span>')) + "</td></tr>";
-        }).join("") : '<tr><td colspan="10" class="tbl-empty">' + (fsite ? "No fuel issued at " + esc(fsite) + " in this period. Choose Site: all sites." : "No fuel entries in this period.") + "</td></tr>") +
-        "</tbody></table></div>" + (rows.length > 60 ? '<div class="panel-foot">Showing the newest 60 of ' + num(rows.length) + " entries. Export CSV for the full ledger.</div>" : "") + "</div>" +
+        }).join("") : '<tr><td colspan="10" class="tbl-empty">' + (fsite ? "No fuel issued at " + esc(fsite) + " in this period. Choose Site: all sites." : (allRows.length ? num(allRows.length) + " fuel entries are on file but none fall inside this " + (days >= 3650 ? "" : days + "-day ") + "window. Choose All time to list them." : "No fuel entries in this period.")) + "</td></tr>") +
+        "</tbody></table></div>" +
+        (shown.length < rows.length ? '<div class="panel-foot">Showing the newest ' + num(shown.length) + " of " + num(rows.length) +
+          ' entries. <button class="btn btn-sm" data-act="fuel-show-all" style="margin-left:6px">Show all ' + num(rows.length) + "</button></div>" : "") +
+        (outside > 0 ? '<div class="panel-foot">' + num(outside) + " older " + (outside === 1 ? "entry falls" : "entries fall") + " outside the " + (days >= 3650 ? "current" : days + "-day") +
+          ' window and are not listed. Choose <b>All time</b> to see every refuel, or Export CSV for the full ledger.</div>' : "") + "</div>" +
     "</div><div class=\"dash-col\">" +
       '<div class="panel"><div class="panel-head"><div class="panel-title">Consumption alarms <span class="sub">investigate first</span></div></div>' +
         (outliers.length ? '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:19%"><col style="width:37%"><col style="width:22%"><col style="width:22%"></colgroup><tbody>' +
@@ -7897,8 +7949,16 @@ function commitExcelImport() {
   const mapped = Object.keys(IMPORT.mapping).map(function (k) { return IMPORT.mapping[k]; });
   const scopedMachine = (IMPORT.kind === "meters" || IMPORT.kind === "fuel") && IMPORT.machineId ? machineById(IMPORT.machineId) : null;
   if (mapped.indexOf(schema.key) < 0 && !scopedMachine) { toast("Map the required " + schema.keyLabel + " column first.", "err"); return; }
-  const stats = { created: 0, updated: 0, stock: 0, skipped: 0, errors: [] };
+  const stats = { created: 0, updated: 0, stock: 0, skipped: 0, errors: [], skipRows: [] };
+  const totalRows = IMPORT.rows.length;
   const metersTouched = [];
+  /* Every skipped row keeps its own reason so the import report can show exactly what was left out. */
+  const skipRow = function (idx, why) {
+    stats.skipped++;
+    const label = "Row " + (idx + 2) + ": " + why;
+    if (stats.errors.length < 8) stats.errors.push(label);
+    if (stats.skipRows.length < 500) stats.skipRows.push({ row: idx + 2, why: why });
+  };
   const fileRef = "Excel: " + (IMPORT.fileName || "upload");
   const addStockFromQty = !!(document.getElementById("excelAddStock") && document.getElementById("excelAddStock").checked);
   IMPORT.rows.forEach(function (row, idx) {
@@ -7906,7 +7966,7 @@ function commitExcelImport() {
     try {
       if (IMPORT.kind === "parts") {
         const partNo = importText(obj.partNo);
-        if (!partNo) { stats.skipped++; return; }
+        if (!partNo) { skipRow(idx, "no part number in the row"); return; }
         let p = DB.parts.filter(function (x) { return String(x.partNo).toLowerCase() === partNo.toLowerCase(); })[0];
         const isNew = !p;
         if (!p) p = { id: uid("p"), partNo: partNo, name: partNo, category: "Consumables", unit: "pcs", unitCost: 0, min: 2, max: 20, stock: 0, locs: [], location: "—", notes: "", createdAt: nowISO() };
@@ -7943,7 +8003,7 @@ function commitExcelImport() {
         p.updatedAt = nowISO();
       } else if (IMPORT.kind === "machines") {
         const code = importText(obj.code);
-        if (!code) { stats.skipped++; return; }
+        if (!code) { skipRow(idx, "no asset code in the row"); return; }
         let m = DB.machines.filter(function (x) { return String(x.code).toLowerCase() === code.toLowerCase(); })[0];
         const isNew = !m;
         if (!m) {
@@ -7977,18 +8037,18 @@ function commitExcelImport() {
         m.updatedAt = nowISO();
       } else if (IMPORT.kind === "meters") {
         const code = importText(obj.code);
-        if (!code && !scopedMachine) { stats.skipped++; return; }
+        if (!code && !scopedMachine) { skipRow(idx, "no asset code in the row"); return; }
         const m = (code ? findMachineByCode(code) : null) || scopedMachine;
-        if (!m) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": asset code " + code + " is not on the register"); return; }
+        if (!m) { skipRow(idx, "asset code " + code + " is not on the register"); return; }
         const date = importDate(obj.date) || todayISO();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": log date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016"); return; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { skipRow(idx, "log date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016"); return; }
         const reading = importNumber(obj.reading);
-        if (reading === null || reading <= 0) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": closing meter missing, zero or invalid"); return; }
+        if (reading === null || reading <= 0) { skipRow(idx, "closing meter missing, zero or invalid"); return; }
         const openRaw = importNumber(obj.openReading);
         const dup = DB.meterLogs.some(function (l) {
           return l.machineId === m.id && l.date === date && Math.abs(Number(l.reading) - reading) < 0.0001;
         });
-        if (dup) { stats.skipped++; return; }
+        if (dup) { skipRow(idx, "already on file — same asset, date and closing meter"); return; }
         const idle = importNumber(obj.idle), down = importNumber(obj.down);
         DB.meterLogs.push({
           id: uid("ml"), machineId: m.id, date: date, reading: round1(reading),
@@ -8003,13 +8063,13 @@ function commitExcelImport() {
         stats.created++;
       } else if (IMPORT.kind === "fuel") {
         const code = importText(obj.code);
-        if (!code && !scopedMachine) { stats.skipped++; return; }
+        if (!code && !scopedMachine) { skipRow(idx, "no asset code in the row"); return; }
         const m = (code ? findMachineByCode(code) : null) || scopedMachine;
-        if (!m) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": asset code " + code + " is not on the register"); return; }
+        if (!m) { skipRow(idx, "asset code " + code + " is not on the register"); return; }
         const liters = importNumber(obj.liters);
-        if (liters === null || liters <= 0) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": litres issued missing or not a positive number"); return; }
+        if (liters === null || liters <= 0) { skipRow(idx, "litres issued missing or not a positive number"); return; }
         const date = importDate(obj.date) || todayISO();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { stats.skipped++; if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": fuel date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016"); return; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { skipRow(idx, "fuel date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016"); return; }
         const totalCost = importNumber(obj.cost);
         let price = importNumber(obj.unitPrice);
         if ((price === null || price < 0) && totalCost !== null && totalCost >= 0 && liters > 0) price = Math.round((totalCost / liters) * 100) / 100;
@@ -8022,7 +8082,7 @@ function commitExcelImport() {
           return f.machineId === m.id && f.date === date && Math.abs(Number(f.liters) - liters) < 0.0001 &&
             Math.abs(Number(f.meter || 0) - meterVal) < 0.01 && String(f.invoice || "") === invoice;
         });
-        if (dupFuel) { stats.skipped++; return; }
+        if (dupFuel) { skipRow(idx, "already on file — same machine, date, litres, meter" + (invoice ? " and invoice " + invoice : " (both rows had no invoice)")); return; }
         DB.fuel.push({
           id: uid("f"), machineId: m.id, date: date, liters: Math.round(liters * 100) / 100,
           unitPrice: price, cost: Math.round(liters * price), meter: meterVal,
@@ -8035,6 +8095,7 @@ function commitExcelImport() {
     } catch (err) {
       stats.skipped++;
       if (stats.errors.length < 8) stats.errors.push("Row " + (idx + 2) + ": " + (err.message || String(err)));
+      if (stats.skipRows.length < 500) stats.skipRows.push({ row: idx + 2, why: (err.message || String(err)) });
     }
   });
   if (IMPORT.kind === "meters") {
@@ -8060,7 +8121,24 @@ function commitExcelImport() {
   const plural = kind === "fuel" ? "fuel entries" : "daily logs";
   toast(label ? "Excel import complete · " + stats.created + " " + (stats.created === 1 ? label : plural) + (stats.skipped ? ", " + stats.skipped + " skipped" : "")
     : "Excel import complete · " + stats.created + " new, " + stats.updated + " updated" + (stats.stock ? ", " + stats.stock + " stock changes" : "") + (stats.skipped ? ", " + stats.skipped + " skipped" : ""), stats.skipped ? "warn" : "ok");
-  if (stats.errors.length) toast("Import notes: " + stats.errors.slice(0, 3).join(" | "), "err");
+  if (stats.skipRows.length) importReportModal(kind, stats, totalRows);
+}
+/* Every skipped row is listed with its reason, so a short import is never a mystery. */
+function importReportModal(kind, stats, totalRows) {
+  const byReason = {};
+  stats.skipRows.forEach(function (s) { byReason[s.why] = (byReason[s.why] || 0) + 1; });
+  const groups = Object.keys(byReason).map(function (w) { return { why: w, n: byReason[w] }; }).sort(function (a, b) { return b.n - a.n; });
+  const rows = stats.skipRows.slice(0, 120).map(function (s) {
+    return '<tr><td class="mono small">' + s.row + '</td><td class="small">' + esc(s.why) + "</td></tr>";
+  }).join("");
+  const body = '<div class="info-box" style="margin-bottom:12px"><b>' + num(totalRows) + " rows read · " + num(stats.created) + " imported · " + num(stats.skipped) +
+      "</b> left out. Correct the rows below in the sheet and import the file again — rows already on file are skipped, so a second pass only adds what is missing.</div>" +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:22%"><col style="width:78%"></colgroup><thead><tr><th>Reason</th><th>Rows</th></tr></thead><tbody>' +
+      groups.map(function (g) { return '<tr><td class="small">' + esc(g.why) + '</td><td class="num">' + num(g.n) + "</td></tr>"; }).join("") + "</tbody></table></div>" +
+    '<div class="panel-head" style="padding:14px 0 6px;border:0"><div class="panel-title" style="font-size:14px">Skipped rows <span class="sub">' +
+      (stats.skipRows.length > 120 ? "first 120 of " + num(stats.skipRows.length) : num(stats.skipRows.length)) + "</span></div></div>" +
+    '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:22%"><col style="width:78%"></colgroup><thead><tr><th>Sheet row</th><th>Why it was left out</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+  openModal({ title: "Import report · " + (IMPORT_SCHEMAS[kind] ? IMPORT_SCHEMAS[kind].title : kind), wide: true, body: body, hideSave: true });
 }
 function findMachineByCode(code) {
   const c = String(code || "").trim().toLowerCase();
@@ -8162,6 +8240,7 @@ function handleAction(act, el, id) {
     }
     case "del-fuel": removeFuelEntry(id || ""); return;
     case "export-fuel": exportFuel(); return;
+    case "fuel-show-all": UI.filters.fuelAll = 1; rerenderView(); toast("Showing every fuel entry in the window.", "ok"); return;
     case "fleet-fuel-report": openFuelReport(); return;
     case "add-part": partModal(""); return;
     case "edit-part": partModal(id); return;
