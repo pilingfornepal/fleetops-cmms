@@ -3646,7 +3646,7 @@ function mtDocs(m) {
 /* ============================ 18. VIEW: FUEL LOG ============================ */
 function viewFuel() {
   const f = UI.filters;
-  const days = Number(f.days || 90);
+  const days = Number(f.days || 3650);
   const from = daysAgo(days);
   const fsort = f.fsort || "date-desc";
   const fsite = f.fsite || "";
@@ -3663,8 +3663,11 @@ function viewFuel() {
     if (fsort === "cost") return (Number(b.cost) || 0) - (Number(a.cost) || 0) || tie;
     return tie;
   });
-  const months = lastMonths(days > 180 ? 12 : 6);
-  const series = months.map(function (k) {
+  /* All time uses the real span of the ledger for per-day and per-month figures instead of a fixed window. */
+  const ledgerDates = rows.map(function (x) { return x.date; }).filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); }).sort();
+  const spanDays = ledgerDates.length ? Math.max(1, Math.round((Date.parse(ledgerDates[ledgerDates.length - 1]) - Date.parse(ledgerDates[0])) / 86400000) + 1) : Math.max(1, Math.min(days, 3650));
+  const windowDays = days >= 3650 ? spanDays : Math.max(1, days);
+  const months = lastMonths(days > 180 ? 12 : 6);  const series = months.map(function (k) {
     const r = DB.fuel.filter(function (x) { return monthKey(x.date) === k; });
     return { label: monthLabel(k), value: Math.round(sum(r, function (x) { return x.cost; })) };
   });
@@ -3688,7 +3691,7 @@ function viewFuel() {
   const avgVar = varN ? varSum / varN : null;
   const allRows = DB.fuel.filter(function (x) { return !fsite || fSite(x) === fsite; });
   const outside = allRows.length - rows.length;
-  const cap = UI.filters.fuelAll ? rows.length : 60;
+  const cap = UI.filters.fuelAll ? rows.length : Math.min(rows.length, 400);
   const shown = rows.slice(0, cap);
   const outliers = DB.machines.filter(function (m) { return m.status !== "Retired"; }).map(function (m) {
     return { m: m, f: fuelStats(m, days) };
@@ -3702,8 +3705,8 @@ function viewFuel() {
       '<button class="btn" data-act="excel-template" data-kind="fuel">Template</button>' +
       '<button class="btn btn-primary" data-act="fleet-fuel-report">' + ic("print") + " Fuel report</button>") +
     '<div class="kpi-strip eight">' +
-      kpiCard("Total fuel", num(litres, 1) + "", num(fills) + " refuels · " + (days >= 3650 ? "all time" : days + " days"), "", "fuel-litres") +
-      kpiCard("Fuel cost", num(cost), money(cost / Math.max(1, Math.min(days, 3650)) * 30) + " per month", "", "fuel-cost") +
+      kpiCard("Total fuel", num(litres, 1) + "", num(fills) + " refuels · " + (days >= 3650 ? num(windowDays) + " days on file" : days + " days"), "", "fuel-litres") +
+      kpiCard("Fuel cost", num(cost), money(cost / windowDays * 30) + " per month", "", "fuel-cost") +
       '<div class="kpi"><div class="kpi-label">Average price</div><div class="kpi-value">' + (litres ? num(cost / litres, 1) : "—") + '<span class="tiny muted"> /L</span></div><div class="kpi-note">weighted on litres issued</div></div>' +
       '<div class="kpi"><div class="kpi-label">Average per refuel</div><div class="kpi-value">' + (fills ? num(avgPerFill, 1) : "—") + '<span class="tiny muted"> L</span></div><div class="kpi-note">total litres ÷ refuels</div></div>' +
       '<div class="kpi"><div class="kpi-label">Plant rate</div><div class="kpi-value">' + (plantRate ? num(plantRate, 2) : "—") + '<span class="tiny muted"> L/h</span></div><div class="kpi-note">' + (plantDist ? "over " + num(plantDist) + " hour-meter hours" : "needs two refuels with meter") + "</div></div>" +
@@ -3714,7 +3717,7 @@ function viewFuel() {
       '<div class="panel"><div class="panel-head"><div class="panel-title">Fuel spend by month</div><span style="flex:1"></span>' +
         '<select class="sel" data-f="days">' + opt(30, days) + opt(90, days) + opt(365, days) + opt(3650, days, "All time") + "</select></div>" +
         '<div class="panel-body">' + svgBar(series, { height: 170, label: "Fuel spend" }) + "</div></div>" +
-      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + (days >= 3650 ? num(rows.length) + " entries · all time" : expenses(rows.length, days)) + (fsite ? " · " + esc(fsite) : "") + "</span></div><span style=\"flex:1\"></span>" +
+      '<div class="panel"><div class="panel-head"><div class="panel-title">Issue register <span class="sub">' + (days >= 3650 ? num(rows.length) + " entries · " + num(windowDays) + " days on file" : expenses(rows.length, days)) + (fsite ? " · " + esc(fsite) : "") + "</span></div><span style=\"flex:1\"></span>" +
         '<select class="sel" data-f="fsite" title="Show only the fuel issued at one site">' + '<option value=""' + (fsite === "" ? " selected" : "") + ">Site: all sites</option>" +
           (DB.settings.sites || []).slice().sort().map(function (s) { return '<option value="' + esc(s) + '"' + (fsite === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>" +
         '<select class="sel" data-f="fsort">' + [["date-desc", "Date · newest first"], ["date-asc", "Date · oldest first"], ["site", "Site · A to Z"], ["code", "Machine code · A to Z"], ["station", "Fuel station · A to Z"], ["litres", "Litres · high to low"], ["cost", "Cost · high to low"]].map(function (o) {
@@ -4988,14 +4991,15 @@ function openMeterLogs() {
   const all = fleetMeterLogRows();
   const siteF = UI.filters.fmsite || "";
   const pool = siteF ? all.filter(function (l) { return (l.__site || "") === siteF; }) : all;
-  const rows = sortMeterLogs(pool, MLOG_SORT.fleet, function (l) { return l.__code; }).slice(0, 250);
+  const sortedAll = sortMeterLogs(pool, MLOG_SORT.fleet, function (l) { return l.__code; });
+  const rows = sortedAll.slice(0, 400);
   const fleetSites = Array.from(new Set(all.map(function (l) { return l.__site; }).filter(Boolean))).sort();
   const body = '<div class="filter-bar" style="border-bottom:1px solid var(--line-2)">' +
       mlogSortSelect("mlogSortF", "fleet", MLOG_SORT.fleet) +
       '<select class="sel" data-f="fmsite" title="Show only the entries recorded at one site">' +
         '<option value=""' + (siteF === "" ? " selected" : "") + ">Site: all sites</option>" +
         fleetSites.map(function (s) { return '<option value="' + esc(s) + '"' + (siteF === s ? " selected" : "") + ">" + esc(s) + "</option>"; }).join("") + "</select>" +
-      '<div class="small muted" style="flex:1">' + (siteF ? esc(siteF) + " · " : "") + "Newest " + num(rows.length) + " operational entries. Opening and closing readings, shift use, idle and downtime sit in one record.</div>" +
+      '<div class="small muted" style="flex:1">' + (siteF ? esc(siteF) + " · " : "") + "Newest " + num(rows.length) + (sortedAll.length > rows.length ? " of " + num(sortedAll.length) : "") + " operational entries. Opening and closing readings, shift use, idle and downtime sit in one record.</div>" +
       (can("dataWrite") ? '<button class="btn btn-sm btn-primary" data-act="meter-log">' + ic("gauge") + " Add daily log</button>" : "") +
       '<button class="btn btn-sm" data-act="daily-log-report">' + ic("book") + " Daily log report</button>" +
       '<button class="btn btn-sm" data-act="export-meter-logs">' + ic("download") + " Export CSV</button>" +
