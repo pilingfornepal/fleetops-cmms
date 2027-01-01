@@ -7871,18 +7871,38 @@ function renderExcelPreview() {
   const preview = IMPORT.rows.slice(0, 6).map(function (r, ri) {
     return "<tr><td class=\"tiny muted\">" + (ri + 2) + "</td>" + IMPORT.headers.slice(0, previewCols).map(function (h, i) { return '<td class="small trunc" title="' + esc(importText(r[i])) + '">' + esc(importText(r[i]) || "—") + "</td>"; }).join("") + "</tr>";
   }).join("");
+  const dupes = fuelDupScan();
+  const dupMode = IMPORT.dupMode || "skip";
+  const dupChoices = [
+    ["skip", "Skip the duplicate rows", "the existing fuel entries stay exactly as they are"],
+    ["replace", "Replace the record", "the sheet row becomes the entry; columns missing from the sheet fall back to their defaults"],
+    ["overwrite", "Overwrite the fields in the sheet", "only the columns in this file are written, the other details are kept"],
+    ["keep", "Keep both", "the row is added as a second entry next to the existing one"]
+  ];
+  const dupBox = dupes.length ? '<div class="info-box" style="margin-top:12px"><b>' + num(dupes.length) + " of " + num(IMPORT.rows.length) + (dupes.length === 1 ? " row already exists" : " rows already exist") + " in the fuel log</b> — same machine, date, litres, meter and invoice. Choose what happens to them before importing:" +
+      '<div style="display:grid;gap:7px;margin-top:9px">' + dupChoices.map(function (c) {
+        return '<label class="small" style="display:flex;gap:9px;align-items:flex-start;cursor:pointer"><input type="radio" name="dupMode" value="' + c[0] + '"' + (dupMode === c[0] ? " checked" : "") + ' style="margin-top:3px"> <span><b>' + c[1] + "</b> — " + c[2] + "</span></label>";
+      }).join("") + "</div>" +
+      '<div class="table-wrap" style="margin-top:10px"><table class="tbl"><colgroup><col style="width:12%"><col style="width:22%"><col style="width:18%"><col style="width:16%"><col style="width:32%"></colgroup><thead><tr><th>Sheet row</th><th>Machine</th><th>Date</th><th class="num">Litres</th><th>Already on file</th></tr></thead><tbody>' +
+      dupes.slice(0, 6).map(function (d) {
+        const dm = machineById(d.rec.machineId) || {};
+        const was = d.inFile ? "<i>an earlier row in this file</i>" : esc(d.existing.date) + " · " + num(d.existing.liters, 1) + " L" + (d.existing.invoice ? " · " + esc(d.existing.invoice) : "");
+        return '<tr><td class="mono small">' + d.row + '</td><td class="cell-code">' + esc(dm.code || "—") + '</td><td class="small">' + esc(d.rec.date) + '</td><td class="num">' + num(d.rec.liters, 1) + '</td><td class="small">' + was + "</td></tr>";
+      }).join("") + "</tbody></table></div>" +
+      '<div class="tiny muted" style="margin-top:6px">' + (dupes.length > 6 ? "Showing the first 6 of " + num(dupes.length) + ". " : "") + "The choice applies to every duplicate row in this file.</div></div>" : "";
   box.innerHTML = '<div class="panel"><div class="panel-head"><div class="panel-title">' + esc(IMPORT.fileName || "Spreadsheet") + ' <span class="sub">' + num(IMPORT.rows.length) + " data rows · " + IMPORT.headers.length + " columns</span></div><span style=\"flex:1\"></span>" +
       '<span class="tag ' + (keyReady ? "ok" : "bad") + '">' + esc(keyTag) + "</span></div>" +
     '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:30%"><col style="width:42%"><col style="width:28%"></colgroup><thead><tr><th>Spreadsheet heading</th><th>First value</th><th>Update field</th></tr></thead><tbody>' + columns + "</tbody></table></div>" +
     '<div class="panel-head" style="padding:12px 0 6px;border:0"><div class="panel-title" style="font-size:14px">Preview <span class="sub">first 6 rows' + (IMPORT.headers.length > previewCols ? ", first " + previewCols + " columns" : "") + "</span></div></div>" +
     '<div class="table-wrap"><table class="tbl"><thead><tr><th style="width:54px">Row</th>' + IMPORT.headers.slice(0, previewCols).map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") + "</tr></thead><tbody>" + preview + "</tbody></table></div>" +
+    dupBox +
     '<div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap"><button class="btn btn-primary" data-act="excel-commit"' + (keyReady ? "" : " disabled") + ">Import " + num(IMPORT.rows.length) + " rows</button>" +
     '<span class="tiny muted">' + importCommitNote(IMPORT.kind) + "</span></div></div>";
 }
 function importCommitNote(kind) {
   if (kind === "parts") return "Only non-empty cells are written. Repeated part numbers update one part master. Qty/Stock creates a stock receipt when the receipt option is ticked.";
   if (kind === "meters") return "Only non-empty cells are written. Every row becomes one daily log" + (IMPORT && IMPORT.machineId ? " on this machine" : "") + "; the" + (IMPORT && IMPORT.machineId ? " closing meter is required" : " asset code and closing meter are required") + ". Duplicates on the same asset, date and reading are skipped.";
-  if (kind === "fuel") return "Only non-empty cells are written. Every row becomes one fuel issue" + (IMPORT && IMPORT.machineId ? " on this machine" : "") + "; the" + (IMPORT && IMPORT.machineId ? " litres are required" : " asset code and litres are required") + ". Duplicates on the same asset, date, litres, meter and invoice are skipped.";
+  if (kind === "fuel") return "Only non-empty cells are written. Every row becomes one fuel issue" + (IMPORT && IMPORT.machineId ? " on this machine" : "") + "; the" + (IMPORT && IMPORT.machineId ? " litres are required" : " asset code and litres are required") + ". Rows that already exist on the same asset, date, litres, meter and invoice are handled the way you choose above.";
   return "Only non-empty cells are written. Repeated asset codes update one machine; extra headings are kept as specifications.";
 }
 async function handleExcelFile(file) {
@@ -7907,6 +7927,7 @@ async function handleExcelFile(file) {
     IMPORT.headers = headers;
     IMPORT.rows = rows;
     IMPORT.mapping = {};
+    IMPORT.dupMode = "skip";
     const used = {};
     headers.forEach(function (h, i) {
       const f = importMatchField(IMPORT.kind, h);
@@ -7929,6 +7950,62 @@ function importRowObject(row) {
   IMPORT.headers.forEach(function (h, i) {
     const f = IMPORT.mapping[i];
     if (f) out[f] = importText(row[i]);
+  });
+  return out;
+}
+/* Fuel rows are built one way in both the preview and the commit, so the duplicate check cannot drift. */
+function fuelImportRow(obj, scopedMachine) {
+  const code = importText(obj.code);
+  if (!code && !scopedMachine) return { why: "no asset code in the row" };
+  const m = (code ? findMachineByCode(code) : null) || scopedMachine;
+  if (!m) return { why: "asset code " + code + " is not on the register" };
+  const liters = importNumber(obj.liters);
+  if (liters === null || liters <= 0) return { why: "litres issued missing or not a positive number" };
+  const date = importDate(obj.date) || todayISO();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { why: "fuel date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016" };
+  const totalCost = importNumber(obj.cost);
+  let price = importNumber(obj.unitPrice);
+  if ((price === null || price < 0) && totalCost !== null && totalCost >= 0 && liters > 0) price = Math.round((totalCost / liters) * 100) / 100;
+  if (price === null || price < 0) price = Number(DB.settings.defaultFuelPrice) || 0;
+  const meterRaw = importNumber(obj.meter);
+  const meterVal = meterRaw === null || meterRaw < 0 ? 0 : Math.round(meterRaw * 100) / 100;
+  const rec = {
+    machineId: m.id, date: date, liters: Math.round(liters * 100) / 100,
+    unitPrice: price, cost: Math.round(liters * price), meter: meterVal,
+    station: importText(obj.station) || (FUEL_STATIONS[0] || "Main pump"),
+    operator: importText(obj.operator) || m.operator || "—",
+    invoice: importText(obj.invoice), notes: importText(obj.notes), site: m.site
+  };
+  return { m: m, rec: rec };
+}
+function dupeResetFields() {
+  return {
+    unitPrice: Number(DB.settings.defaultFuelPrice) || 0, cost: 0, meter: 0,
+    station: FUEL_STATIONS[0] || "Main pump", operator: "", invoice: "", notes: ""
+  };
+}
+function fuelDupOf(rec, pool) {
+  const list = pool || DB.fuel;
+  return list.filter(function (f) {
+    return f.machineId === rec.machineId && f.date === rec.date && Math.abs(Number(f.liters) - rec.liters) < 0.0001 &&
+      Math.abs(Number(f.meter || 0) - rec.meter) < 0.01 && String(f.invoice || "") === rec.invoice;
+  })[0] || null;
+}
+/* Scans the sheet in order: earlier rows in the same file count as duplicates of the later ones. */
+function fuelDupScan() {
+  if (!IMPORT || IMPORT.kind !== "fuel") return [];
+  const scopedMachine = IMPORT.machineId ? machineById(IMPORT.machineId) : null;
+  const virtual = [];
+  const out = [];
+  IMPORT.rows.forEach(function (row, idx) {
+    let built = null;
+    try { built = fuelImportRow(importRowObject(row), scopedMachine); } catch (e) { built = null; }
+    if (!built || built.why) return;
+    const hitDb = fuelDupOf(built.rec);
+    const hitFile = fuelDupOf(built.rec, virtual);
+    if (hitDb) out.push({ row: idx + 2, rec: built.rec, existing: hitDb, inFile: false });
+    else if (hitFile) out.push({ row: idx + 2, rec: built.rec, existing: hitFile, inFile: true });
+    else virtual.push(built.rec);
   });
   return out;
 }
@@ -8066,34 +8143,49 @@ function commitExcelImport() {
         if (metersTouched.indexOf(m) < 0) metersTouched.push(m);
         stats.created++;
       } else if (IMPORT.kind === "fuel") {
-        const code = importText(obj.code);
-        if (!code && !scopedMachine) { skipRow(idx, "no asset code in the row"); return; }
-        const m = (code ? findMachineByCode(code) : null) || scopedMachine;
-        if (!m) { skipRow(idx, "asset code " + code + " is not on the register"); return; }
-        const liters = importNumber(obj.liters);
-        if (liters === null || liters <= 0) { skipRow(idx, "litres issued missing or not a positive number"); return; }
-        const date = importDate(obj.date) || todayISO();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { skipRow(idx, "fuel date \"" + importText(obj.date) + "\" is not a date the importer can read — use 2016-11-20 or 20/11/2016"); return; }
-        const totalCost = importNumber(obj.cost);
-        let price = importNumber(obj.unitPrice);
-        if ((price === null || price < 0) && totalCost !== null && totalCost >= 0 && liters > 0) price = Math.round((totalCost / liters) * 100) / 100;
-        if (price === null || price < 0) price = Number(DB.settings.defaultFuelPrice) || 0;
-        const meterRaw = importNumber(obj.meter);
-        const meterVal = meterRaw === null || meterRaw < 0 ? 0 : Math.round(meterRaw * 100) / 100;
-        const station = importText(obj.station) || (FUEL_STATIONS[0] || "Main pump");
-        const invoice = importText(obj.invoice);
-        const dupFuel = DB.fuel.some(function (f) {
-          return f.machineId === m.id && f.date === date && Math.abs(Number(f.liters) - liters) < 0.0001 &&
-            Math.abs(Number(f.meter || 0) - meterVal) < 0.01 && String(f.invoice || "") === invoice;
-        });
-        if (dupFuel) { skipRow(idx, "already on file — same machine, date, litres, meter" + (invoice ? " and invoice " + invoice : " (both rows had no invoice)")); return; }
-        DB.fuel.push({
-          id: uid("f"), machineId: m.id, date: date, liters: Math.round(liters * 100) / 100,
-          unitPrice: price, cost: Math.round(liters * price), meter: meterVal,
-          station: station, operator: importText(obj.operator) || m.operator || "—",
-          invoice: invoice, notes: importText(obj.notes), site: m.site
-        });
-        m.updatedAt = nowISO();
+        const built = fuelImportRow(obj, scopedMachine);
+        if (built.why) { skipRow(idx, built.why); return; }
+        const rec = built.rec;
+        const dupHit = fuelDupOf(rec);
+        if (dupHit) {
+          const mode = IMPORT.dupMode || "skip";
+          if (mode === "keep") {
+            const copy = {};
+            Object.keys(rec).forEach(function (k) { copy[k] = rec[k]; });
+            copy.id = uid("f");
+            DB.fuel.push(copy);
+            built.m.updatedAt = nowISO();
+            stats.created++;
+            return;
+          }
+          if (mode === "replace" || mode === "overwrite") {
+            const keepId = dupHit.id;
+            if (mode === "replace") {
+              /* Replace: the sheet row becomes the record; columns absent from the sheet fall back to their defaults. */
+              const blank = dupeResetFields();
+              Object.keys(blank).forEach(function (k) { dupHit[k] = blank[k]; });
+              Object.keys(rec).forEach(function (k) { dupHit[k] = rec[k]; });
+            } else {
+              /* Overwrite: only the fields the sheet actually carries are written; the rest of the record is left alone. */
+              ["date", "liters", "unitPrice", "cost", "machineId", "site"].forEach(function (k) { dupHit[k] = rec[k]; });
+              ["meter", "station", "operator", "invoice", "notes"].forEach(function (k) {
+                if (mapped.indexOf(k) >= 0) dupHit[k] = rec[k];
+              });
+            }
+            dupHit.id = keepId;
+            dupHit.updatedAt = nowISO();
+            built.m.updatedAt = nowISO();
+            stats.updated++;
+            return;
+          }
+          skipRow(idx, "already on file — same machine, date, litres, meter" + (rec.invoice ? " and invoice " + rec.invoice : " (both rows had no invoice)") + " · skipped because you chose to keep existing entries");
+          return;
+        }
+        const fresh = {};
+        Object.keys(rec).forEach(function (k) { fresh[k] = rec[k]; });
+        fresh.id = uid("f");
+        DB.fuel.push(fresh);
+        built.m.updatedAt = nowISO();
         stats.created++;
       }
     } catch (err) {
@@ -8123,7 +8215,7 @@ function commitExcelImport() {
   }
   const label = kind === "meters" ? "daily log" : kind === "fuel" ? "fuel entry" : null;
   const plural = kind === "fuel" ? "fuel entries" : "daily logs";
-  toast(label ? "Excel import complete · " + stats.created + " " + (stats.created === 1 ? label : plural) + (stats.skipped ? ", " + stats.skipped + " skipped" : "")
+  toast(label ? "Excel import complete · " + stats.created + " " + (stats.created === 1 ? label : plural) + (stats.updated ? ", " + stats.updated + " updated" : "") + (stats.skipped ? ", " + stats.skipped + " skipped" : "")
     : "Excel import complete · " + stats.created + " new, " + stats.updated + " updated" + (stats.stock ? ", " + stats.stock + " stock changes" : "") + (stats.skipped ? ", " + stats.skipped + " skipped" : ""), stats.skipped ? "warn" : "ok");
   if (stats.skipRows.length) importReportModal(kind, stats, totalRows);
 }
@@ -8135,8 +8227,8 @@ function importReportModal(kind, stats, totalRows) {
   const rows = stats.skipRows.slice(0, 120).map(function (s) {
     return '<tr><td class="mono small">' + s.row + '</td><td class="small">' + esc(s.why) + "</td></tr>";
   }).join("");
-  const body = '<div class="info-box" style="margin-bottom:12px"><b>' + num(totalRows) + " rows read · " + num(stats.created) + " imported · " + num(stats.skipped) +
-      "</b> left out. Correct the rows below in the sheet and import the file again — rows already on file are skipped, so a second pass only adds what is missing.</div>" +
+  const body = '<div class="info-box" style="margin-bottom:12px"><b>' + num(totalRows) + " rows read · " + num(stats.created) + " added" + (stats.updated ? " · " + num(stats.updated) + " updated" : "") + " · " + num(stats.skipped) +
+      "</b> left out. Correct the rows below in the sheet and import the file again — rows already on file are handled the way you choose in the duplicate step, so a second pass only touches what is still missing.</div>" +
     '<div class="table-wrap"><table class="tbl"><colgroup><col style="width:22%"><col style="width:78%"></colgroup><thead><tr><th>Reason</th><th>Rows</th></tr></thead><tbody>' +
       groups.map(function (g) { return '<tr><td class="small">' + esc(g.why) + '</td><td class="num">' + num(g.n) + "</td></tr>"; }).join("") + "</tbody></table></div>" +
     '<div class="panel-head" style="padding:14px 0 6px;border:0"><div class="panel-title" style="font-size:14px">Skipped rows <span class="sub">' +
@@ -8627,6 +8719,7 @@ function wireEvents() {
     }
     if (el.id === "importFile" && el.files && el.files[0]) importJSONFile(el.files[0]);
     if (el.id === "excelImportFile" && el.files && el.files[0]) { handleExcelFile(el.files[0]); return; }
+    if (el.name === "dupMode" && IMPORT) { IMPORT.dupMode = el.value; return; }
     if (el.getAttribute("data-excel-map") !== null && IMPORT) {
       if (el.value) {
         const i = Number(el.getAttribute("data-excel-map"));
